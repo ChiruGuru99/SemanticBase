@@ -6,193 +6,590 @@
     <title>SemanticBase</title>
     <style>
         :root {
-            --bg: #0f1115;
-            --panel: #161922;
-            --panel-2: #1c2030;
-            --border: #2a2f3d;
-            --fg: #e6e8ee;
-            --muted: #8a93a6;
-            --accent: #6aa8ff;
-            --accent-2: #4a8be0;
-            --user: #2a3b5e;
-            --assistant: #1f2535;
-            --error: #ff6b6b;
-            --ok: #5cd382;
+            --sidebar: #f7f7f8;
+            --sidebar-hover: #ececee;
+            --surface: #ffffff;
+            --surface-soft: #f7f7f8;
+            --border: #e5e5e7;
+            --border-strong: #d7d7da;
+            --fg: #202124;
+            --muted: #70717a;
+            --accent: #635bcb;
+            --accent-soft: #efeffa;
+            --error: #b42318;
+            --error-soft: #fff1ef;
+            --ok: #18794e;
+            --ok-soft: #edf8f2;
+            --warning: #9a6700;
+            --warning-soft: #fff7df;
         }
         * { box-sizing: border-box; }
         html, body { height: 100%; margin: 0; }
         body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-            background: var(--bg);
+            font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: var(--surface);
             color: var(--fg);
             display: grid;
-            grid-template-columns: 280px 1fr;
-            grid-template-rows: 56px 1fr;
+            grid-template-columns: 260px minmax(0, 1fr);
+            grid-template-rows: minmax(0, 1fr);
         }
-        header {
-            grid-column: 1 / -1;
+        button, input, textarea { font: inherit; }
+        button { cursor: pointer; }
+        aside {
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            background: var(--sidebar);
+            border-right: 1px solid var(--border);
+            padding: 12px 10px 10px;
+            z-index: 30;
+        }
+        .sidebar-brand {
+            height: 40px;
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0 16px;
-            background: var(--panel);
-            border-bottom: 1px solid var(--border);
+            padding: 0 4px 0 8px;
         }
-        header h1 { font-size: 16px; margin: 0; letter-spacing: 0.3px; }
-        header .actions { display: flex; gap: 8px; }
-        button, .button {
-            background: var(--panel-2);
+        .brand { display: flex; align-items: center; gap: 9px; }
+        .brand-mark {
+            width: 28px;
+            height: 28px;
+            display: grid;
+            place-items: center;
+            border: 1px solid #d9d9dd;
+            border-radius: 8px;
+            background: var(--surface);
             color: var(--fg);
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 6px 12px;
-            font-size: 13px;
-            cursor: pointer;
-            font-family: inherit;
-        }
-        button:hover { background: #232838; }
-        button.primary { background: var(--accent-2); border-color: var(--accent-2); }
-        button.primary:hover { background: var(--accent); }
-        button:disabled { opacity: 0.5; cursor: not-allowed; }
-
-        aside {
-            background: var(--panel);
-            border-right: 1px solid var(--border);
-            overflow-y: auto;
-            padding: 16px;
-        }
-        aside h2 { font-size: 11px; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; letter-spacing: 0.5px; }
-        .upload-row { display: flex; gap: 6px; margin-bottom: 16px; }
-        .upload-row input[type=file] { flex: 1; min-width: 0; font-size: 12px; color: var(--muted); }
-        .doc {
-            border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 8px 10px;
-            margin-bottom: 6px;
-            font-size: 12px;
-            background: var(--panel-2);
-        }
-        .doc .name { font-weight: 500; word-break: break-all; }
-        .doc .meta { color: var(--muted); font-size: 11px; margin-top: 2px; }
-        .badge {
-            display: inline-block;
-            padding: 1px 6px;
-            border-radius: 10px;
             font-size: 10px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+            font-weight: 800;
         }
-        .badge.PENDING, .badge.PROCESSING { background: #3a3a1a; color: #d6d68a; }
-        .badge.COMPLETED { background: #1f3a26; color: var(--ok); }
-        .badge.FAILED { background: #3a1f24; color: var(--error); }
-
-        main {
+        .brand h1 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -0.2px; }
+        #sidebarClose { display: none; }
+        .new-chat {
+            width: 100%;
+            height: 40px;
             display: flex;
-            flex-direction: column;
-            min-height: 0;
-            overflow: hidden;
-        }
-        #chat {
-            flex: 1;
-            overflow-y: auto;
-            padding: 24px;
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-        }
-        .msg {
-            max-width: 760px;
-            border-radius: 10px;
-            padding: 12px 16px;
-            line-height: 1.55;
-            white-space: pre-wrap;
-            word-wrap: break-word;
-        }
-        .msg.user { background: var(--user); align-self: flex-end; }
-        .msg.assistant { background: var(--assistant); border: 1px solid var(--border); align-self: flex-start; width: fit-content; }
-        .msg.error { background: #3a1f24; color: var(--error); align-self: flex-start; }
-        .citations { font-size: 12px; color: var(--muted); margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
-        .citations details { margin-bottom: 4px; }
-        .citations summary { cursor: pointer; user-select: none; }
-        .citations .snippet { padding: 6px 10px; margin-top: 4px; background: rgba(255,255,255,0.03); border-radius: 4px; font-size: 11px; }
-        .source-tag { color: var(--accent); font-weight: 500; }
-        .badge.tier-exact { background: #1f3a26; color: var(--ok); margin-left: 6px; }
-        .badge.tier-semantic { background: #1f263a; color: var(--accent); margin-left: 6px; }
-
-        form#composer {
-            display: flex;
-            gap: 8px;
-            padding: 16px 24px;
-            border-top: 1px solid var(--border);
-            background: var(--panel);
-        }
-        textarea {
-            flex: 1;
-            background: var(--panel-2);
+            align-items: center;
+            gap: 9px;
+            margin: 8px 0 14px;
+            padding: 0 10px;
+            border: 1px solid var(--border);
+            border-radius: 9px;
+            background: var(--surface);
             color: var(--fg);
+            font-size: 13px;
+            font-weight: 650;
+            text-align: left;
+            box-shadow: 0 1px 2px rgba(32, 33, 36, 0.03);
+        }
+        .new-chat:hover { background: #fbfbfc; border-color: var(--border-strong); }
+        .new-chat-icon {
+            width: 22px;
+            height: 22px;
+            display: grid;
+            place-items: center;
+            border-radius: 6px;
+            background: var(--sidebar-hover);
+            font-size: 16px;
+            line-height: 1;
+        }
+        .sidebar-section { min-height: 0; }
+        .documents-section { flex: 1; display: flex; flex-direction: column; }
+        .sidebar-heading {
+            height: 34px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 8px;
+        }
+        .sidebar-heading h2 {
+            margin: 0;
+            color: var(--muted);
+            font-size: 11px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.55px;
+        }
+        .document-count {
+            min-width: 20px;
+            height: 20px;
+            display: grid;
+            place-items: center;
+            border-radius: 999px;
+            color: var(--muted);
+            background: var(--sidebar-hover);
+            font-size: 10px;
+            font-weight: 750;
+        }
+        #uploadForm {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 34px;
+            gap: 6px;
+            padding: 0 4px 10px;
+        }
+        .upload-drop {
+            min-width: 0;
+            height: 34px;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            padding: 0 8px;
+            border: 1px dashed var(--border-strong);
+            border-radius: 8px;
+            color: var(--muted);
+            background: rgba(255, 255, 255, 0.55);
+            cursor: pointer;
+        }
+        .upload-drop:hover, .upload-drop.has-file { border-color: #b9b9c0; background: var(--surface); }
+        .upload-copy { min-width: 0; display: flex; flex-direction: column; }
+        .upload-copy strong { max-width: 142px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--fg); }
+        .upload-copy small { display: none; }
+        .upload-icon { display: none; }
+        #fileInput { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+        #uploadBtn {
+            width: 34px;
+            height: 34px;
+            padding: 0;
             border: 1px solid var(--border);
             border-radius: 8px;
-            padding: 10px 12px;
-            font-size: 14px;
-            font-family: inherit;
-            resize: none;
-            min-height: 44px;
-            max-height: 160px;
+            background: var(--surface);
+            color: var(--fg);
+            font-size: 0;
         }
-        textarea:focus { outline: 2px solid var(--accent-2); outline-offset: -1px; }
-
+        #uploadBtn::before { content: "↑"; font-size: 15px; }
+        #uploadBtn:disabled { opacity: 0.45; cursor: default; }
+        #docs {
+            flex: 1;
+            overflow-y: auto;
+            padding: 0 4px;
+        }
+        .doc {
+            min-height: 42px;
+            display: flex;
+            align-items: center;
+            margin: 1px 0;
+            padding: 7px 8px;
+            border-radius: 8px;
+        }
+        .doc:hover { background: var(--sidebar-hover); }
+        .doc-top { min-width: 0; display: flex; align-items: center; gap: 8px; }
+        .file-icon {
+            flex: 0 0 auto;
+            width: 24px;
+            height: 28px;
+            display: grid;
+            place-items: center;
+            border: 1px solid var(--border);
+            border-radius: 5px;
+            background: var(--surface);
+            color: var(--muted);
+            font-size: 8px;
+            font-weight: 800;
+            text-transform: uppercase;
+        }
+        .doc-info { min-width: 0; }
+        .doc .name {
+            max-width: 180px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+            font-size: 12px;
+            line-height: 1.35;
+        }
+        .doc .meta { display: none; }
+        .badge {
+            display: inline-block;
+            padding: 2px 5px;
+            border-radius: 999px;
+            font-size: 9px;
+            line-height: 1;
+            text-transform: uppercase;
+            font-weight: 800;
+        }
+        .badge.PENDING, .badge.PROCESSING { background: var(--warning-soft); color: var(--warning); }
+        .badge.COMPLETED { background: var(--ok-soft); color: var(--ok); }
+        .badge.FAILED { background: var(--error-soft); color: var(--error); }
+        .docs-empty {
+            margin: 2px 4px;
+            padding: 10px 8px;
+            border-radius: 8px;
+            color: var(--muted);
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .sidebar-footer {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 4px 2px;
+            border-top: 1px solid var(--border);
+        }
+        #purgeBtn {
+            flex: 1;
+            height: 34px;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--muted);
+            text-align: left;
+            padding: 0 8px;
+            font-size: 12px;
+        }
+        #purgeBtn:hover { background: var(--sidebar-hover); color: var(--fg); }
+        #documentsToggle { display: none; }
+        main {
+            height: 100vh;
+            min-width: 0;
+            display: grid;
+            grid-template-rows: 48px minmax(0, 1fr) auto;
+            background: var(--surface);
+        }
+        .chat-header {
+            min-width: 0;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+        }
+        .chat-header h2 { margin: 0; font-size: 13px; font-weight: 700; }
+        .model-label {
+            height: 28px;
+            display: flex;
+            align-items: center;
+            gap: 7px;
+            border: 0;
+            border-radius: 7px;
+            background: transparent;
+            color: var(--muted);
+            font-size: 12px;
+        }
+        .ready-dot { display: none; }
+        #readyStatus { color: var(--muted); font-size: 12px; }
+        #chat {
+            min-height: 0;
+            overflow-y: auto;
+            padding: 28px 24px 32px;
+        }
+        .chat-inner {
+            width: min(760px, 100%);
+            min-height: 100%;
+            margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 22px;
+        }
+        .hint {
+            width: 100%;
+            margin: auto;
+            text-align: center;
+            color: var(--muted);
+            padding: 44px 16px 34px;
+        }
+        .hint-mark {
+            width: 44px;
+            height: 44px;
+            display: grid;
+            place-items: center;
+            margin: 0 auto 18px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: var(--surface);
+            color: var(--fg);
+            font-size: 14px;
+            font-weight: 800;
+            box-shadow: 0 6px 18px rgba(32, 33, 36, 0.06);
+        }
+        .hint h3 { margin: 0 0 8px; color: var(--fg); font-size: 21px; letter-spacing: -0.5px; }
+        .hint p { max-width: 480px; margin: 0 auto; font-size: 14px; line-height: 1.55; }
+        .suggestions {
+            max-width: 650px;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            margin: 22px auto 0;
+        }
+        .suggestion {
+            min-height: 68px;
+            height: auto;
+            padding: 10px 12px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: var(--surface);
+            color: var(--fg);
+            font-size: 12px;
+            line-height: 1.35;
+            text-align: left;
+        }
+        .suggestion:hover { background: var(--surface-soft); border-color: var(--border-strong); }
+        .msg {
+            width: 100%;
+            border-radius: 12px;
+            line-height: 1.65;
+            word-wrap: break-word;
+        }
+        .msg.user {
+            max-width: 600px;
+            align-self: flex-end;
+            background: #f2f2f3;
+            color: var(--fg);
+            padding: 10px 14px;
+            white-space: pre-wrap;
+        }
+        .msg.assistant {
+            align-self: flex-start;
+            padding: 2px 0;
+            color: var(--fg);
+            font-size: 15px;
+        }
+        .msg.assistant .body { white-space: pre-wrap; }
+        .msg.assistant.generating .body { color: var(--muted); }
+        .generating-dots { display: inline-flex; gap: 4px; margin-left: 6px; }
+        .generating-dots i {
+            width: 5px;
+            height: 5px;
+            border-radius: 50%;
+            background: #9a9aa1;
+            animation: pulse 1.2s infinite ease-in-out;
+        }
+        .generating-dots i:nth-child(2) { animation-delay: 0.15s; }
+        .generating-dots i:nth-child(3) { animation-delay: 0.3s; }
+        @keyframes pulse { 0%, 70%, 100% { opacity: 0.35; } 35% { opacity: 1; } }
+        .msg.error {
+            align-self: flex-start;
+            max-width: 680px;
+            background: var(--error-soft);
+            color: var(--error);
+            border: 1px solid #f2b9b4;
+            padding: 10px 12px;
+        }
+        .citations {
+            margin-top: 12px;
+            padding-top: 10px;
+            border-top: 1px solid var(--border);
+            color: var(--muted);
+            font-size: 12px;
+        }
+        .citations-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 5px; }
+        .citations-title { color: var(--muted); font-size: 11px; font-weight: 700; }
+        .citations details { margin: 2px 0; }
+        .citations summary {
+            list-style: none;
+            cursor: pointer;
+            border-radius: 7px;
+            padding: 6px 8px;
+        }
+        .citations summary::-webkit-details-marker { display: none; }
+        .citations summary:hover { background: var(--surface-soft); }
+        .source-tag { color: var(--fg); font-weight: 650; }
+        .source-meta { color: var(--muted); }
+        .citations .snippet {
+            margin: 2px 8px 6px 24px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background: var(--surface-soft);
+            line-height: 1.5;
+        }
+        .badge.tier-semantic { background: var(--accent-soft); color: var(--accent); }
+        .composer-wrap {
+            width: 100%;
+            padding: 8px 24px 14px;
+            background: linear-gradient(to bottom, rgba(255,255,255,0), var(--surface) 18%);
+        }
+        #composer {
+            width: min(760px, 100%);
+            min-height: 58px;
+            display: flex;
+            align-items: flex-end;
+            gap: 8px;
+            margin: 0 auto;
+            padding: 7px;
+            border: 1px solid var(--border-strong);
+            border-radius: 16px;
+            background: var(--surface);
+            box-shadow: 0 4px 18px rgba(32, 33, 36, 0.08);
+        }
+        #query {
+            flex: 1;
+            min-height: 42px;
+            max-height: 160px;
+            resize: none;
+            border: 0;
+            outline: 0;
+            padding: 10px 8px 8px;
+            background: transparent;
+            color: var(--fg);
+            font-size: 14px;
+            line-height: 1.45;
+        }
+        #query::placeholder { color: #92939a; }
+        #sendBtn {
+            width: 38px;
+            height: 38px;
+            flex: 0 0 38px;
+            padding: 0;
+            border: 0;
+            border-radius: 10px;
+            background: var(--fg);
+            color: #fff;
+            font-size: 0;
+        }
+        #sendBtn::before { content: "↑"; font-size: 17px; }
+        #sendBtn:disabled { background: #d4d4d7; cursor: default; }
+        .composer-note {
+            width: min(760px, 100%);
+            margin: 6px auto 0;
+            color: #9a9ba1;
+            font-size: 10px;
+            text-align: center;
+        }
         .toast {
             position: fixed;
-            bottom: 16px;
             right: 16px;
-            background: var(--panel-2);
+            bottom: 16px;
+            max-width: 300px;
             border: 1px solid var(--border);
-            border-radius: 6px;
-            padding: 10px 14px;
+            border-radius: 9px;
+            background: var(--surface);
+            padding: 10px 12px;
+            color: var(--fg);
             font-size: 12px;
             opacity: 0;
-            transition: opacity 0.2s;
+            transform: translateY(6px);
+            box-shadow: 0 8px 26px rgba(32, 33, 36, 0.12);
+            transition: opacity 0.18s, transform 0.18s;
+            pointer-events: none;
         }
-        .toast.show { opacity: 1; }
-        .toast.error { border-color: var(--error); color: var(--error); }
-        .toast.ok { border-color: var(--ok); color: var(--ok); }
-
-        .hint { color: var(--muted); font-size: 12px; padding: 60px 24px; text-align: center; }
+        .toast.show { opacity: 1; transform: translateY(0); }
+        .toast.error { border-color: #efb7b2; color: var(--error); }
+        .toast.ok { border-color: #b5dcc8; color: var(--ok); }
+        @media (max-width: 900px) {
+            body { grid-template-columns: 1fr; }
+            aside {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: min(260px, calc(100vw - 44px));
+                transform: translateX(-100%);
+                transition: transform 0.18s ease;
+                box-shadow: 12px 0 30px rgba(32, 33, 36, 0.12);
+            }
+            aside.open { transform: translateX(0); }
+            #sidebarClose {
+                width: 28px;
+                height: 28px;
+                display: grid;
+                place-items: center;
+                border: 0;
+                border-radius: 7px;
+                background: transparent;
+                color: var(--muted);
+                font-size: 15px;
+            }
+            #sidebarClose:hover { background: var(--sidebar-hover); }
+            #documentsToggle {
+                width: 32px;
+                height: 32px;
+                display: grid;
+                place-items: center;
+                border: 0;
+                border-radius: 8px;
+                background: transparent;
+                color: var(--fg);
+                font-size: 0;
+            }
+            #documentsToggle::before { content: "☰"; font-size: 17px; }
+            main { grid-column: 1; }
+        }
+        @media (max-width: 640px) {
+            main { grid-template-rows: 44px minmax(0, 1fr) auto; }
+            .chat-header { padding: 0 12px; }
+            #chat { padding: 18px 14px 20px; }
+            .hint { padding: 30px 6px 24px; }
+            .hint h3 { font-size: 18px; }
+            .suggestions { grid-template-columns: 1fr; margin-top: 16px; }
+            .suggestion { min-height: 48px; }
+            .composer-wrap { padding: 6px 10px 10px; }
+            #composer { border-radius: 14px; }
+            .composer-note { display: none; }
+            .msg.assistant { font-size: 14px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            * { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+        }
     </style>
 </head>
 <body>
-<header>
-    <h1>SemanticBase</h1>
-    <div class="actions">
-        <button id="purgeBtn" title="Clear cache for the current tenant">Purge cache</button>
+<aside id="sidebar">
+    <div class="sidebar-brand">
+        <div class="brand">
+            <div class="brand-mark">SB</div>
+            <h1>SemanticBase</h1>
+        </div>
+        <button id="sidebarClose" type="button" aria-label="Close documents">×</button>
     </div>
-</header>
-
-<aside>
-    <h2>Upload</h2>
-    <form id="uploadForm" class="upload-row">
-        <input type="file" id="fileInput" required>
-        <button type="submit" class="primary" id="uploadBtn">Upload</button>
-    </form>
-
-    <h2>Documents</h2>
-    <div id="docs"></div>
+    <button class="new-chat" id="newChatBtn" type="button">
+        <span class="new-chat-icon">+</span>
+        <span>New chat</span>
+    </button>
+    <div class="sidebar-section documents-section">
+        <div class="sidebar-heading">
+            <h2>Documents</h2>
+            <span class="document-count" id="documentCount">0</span>
+        </div>
+        <form id="uploadForm">
+            <label class="upload-drop" id="uploadDrop" for="fileInput">
+                <span class="upload-icon" aria-hidden="true">+</span>
+                <span class="upload-copy">
+                    <strong id="uploadName">Add document</strong>
+                    <small id="uploadHint">PDF, DOCX, TXT, and more</small>
+                </span>
+            </label>
+            <input type="file" id="fileInput" required>
+            <button type="submit" id="uploadBtn" disabled aria-label="Upload document"></button>
+        </form>
+        <div id="docs"></div>
+    </div>
+    <div class="sidebar-footer">
+        <button id="purgeBtn" type="button" title="Clear cache for the current tenant">Purge cache</button>
+    </div>
 </aside>
 
 <main>
-    <div id="chat">
-        <div class="hint">Ask a question about your uploaded documents.</div>
+    <div class="chat-header">
+        <button id="documentsToggle" type="button" aria-controls="sidebar" aria-expanded="false">Documents</button>
+        <h2>SemanticBase</h2>
+        <span id="readyStatus">Add documents to begin</span>
     </div>
-    <form id="composer">
-        <textarea id="query" placeholder="Ask a question — e.g. what was the operating margin in Q3?" rows="1" required></textarea>
-        <button type="submit" class="primary" id="sendBtn">Send</button>
-    </form>
+    <div id="chat">
+        <div class="chat-inner">
+            <div class="hint">
+                <div class="hint-mark">SB</div>
+                <h3>What can I help you find?</h3>
+                <p>Ask questions across your documents. Answers include source citations.</p>
+                <div class="suggestions">
+                    <button type="button" class="suggestion" data-query="Summarize the most important insights">Summarize the key insights</button>
+                    <button type="button" class="suggestion" data-query="What are the main risks or open issues?">Find risks and open issues</button>
+                    <button type="button" class="suggestion" data-query="Compare the main recommendations across the documents">Compare recommendations</button>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="composer-wrap">
+        <form id="composer">
+            <textarea id="query" placeholder="Ask anything about your documents" rows="1" required></textarea>
+            <button type="submit" id="sendBtn" aria-label="Send question"></button>
+        </form>
+        <div class="composer-note">SemanticBase can make mistakes. Check important sources.</div>
+    </div>
 </main>
 
 <div id="toast" class="toast"></div>
 
 <script>
     const TENANT = 'default';
+    const IS_STATIC_PREVIEW = window.location.port === '15424';
 
     const $ = (sel) => document.querySelector(sel);
     const chatEl = $('#chat');
@@ -202,6 +599,16 @@
     const uploadBtn = $('#uploadBtn');
     const docsEl = $('#docs');
     const toastEl = $('#toast');
+    const documentCount = $('#documentCount');
+    const sidebar = $('#sidebar');
+    const documentsToggle = $('#documentsToggle');
+    const sidebarClose = $('#sidebarClose');
+    const newChatBtn = $('#newChatBtn');
+    const uploadDrop = $('#uploadDrop');
+    const uploadName = $('#uploadName');
+    const uploadHint = $('#uploadHint');
+    const readyStatus = $('#readyStatus');
+    const readyDot = null;
 
     function toast(msg, kind = 'ok') {
         toastEl.textContent = msg;
@@ -223,27 +630,60 @@
     }
 
     async function refreshDocs() {
+        if (IS_STATIC_PREVIEW) {
+            documentCount.textContent = '0';
+            readyStatus.textContent = 'Add documents to begin';
+            docsEl.innerHTML = '<div class="docs-empty">No documents yet.<br>Add one to start asking questions.</div>';
+            return;
+        }
         try {
             const res = await fetch(`/api/documents?tenantId=${TENANT}&limit=50`);
             if (!res.ok) throw new Error('list docs failed');
             const list = await res.json();
+            documentCount.textContent = list.length;
+            const completed = list.filter(d => d.status === 'COMPLETED').length;
+            if (completed > 0) {
+                readyStatus.textContent = `${completed} document${completed === 1 ? '' : 's'} ready`;
+            } else if (list.length > 0) {
+                readyStatus.textContent = 'Documents processing';
+            } else {
+                readyStatus.textContent = 'Add documents to begin';
+            }
             docsEl.innerHTML = list.length === 0
-                ? '<div style="color:var(--muted);font-size:12px">No documents yet.</div>'
-                : list.map(d => `
-                    <div class="doc">
-                        <div class="name">${escapeHtml(d.sourceName)}</div>
-                        <div class="meta">
-                            <span class="badge ${d.status}">${d.status}</span>
-                            ${fmtBytes(d.byteSize)}
+                ? '<div class="docs-empty">No documents yet.<br>Add one to start asking questions.</div>'
+                : list.map(d => {
+                    const extension = (d.sourceName || '').split('.').pop();
+                    const shortExtension = /^[a-z0-9]{1,5}$/i.test(extension) ? extension : 'file';
+                    return `
+                        <div class="doc">
+                            <div class="doc-top">
+                                <div class="file-icon">${escapeHtml(shortExtension)}</div>
+                                <div class="doc-info">
+                                    <div class="name">${escapeHtml(d.sourceName)}</div>
+                                    <div class="meta">
+                                        <span class="badge ${d.status}">${d.status}</span>
+                                        <span>${fmtBytes(d.byteSize)}</span>
+                                    </div>
+                                </div>
+                            </div>
                         </div>
-                    </div>
-                `).join('');
+                    `;
+                }).join('');
         } catch (e) {
             console.error(e);
         }
     }
 
     async function uploadFile(file) {
+        if (IS_STATIC_PREVIEW) {
+            toast('Preview mode: connect the app backend to upload documents.', 'ok');
+            fileInput.value = '';
+            uploadBtn.disabled = true;
+            uploadDrop.classList.remove('has-file');
+            uploadName.textContent = 'Add document';
+            uploadHint.textContent = 'PDF, DOCX, TXT, and more';
+            return;
+        }
         const fd = new FormData();
         fd.append('file', file);
         uploadBtn.disabled = true;
@@ -259,6 +699,10 @@
         } finally {
             uploadBtn.disabled = false;
             fileInput.value = '';
+            uploadBtn.disabled = true;
+            uploadDrop.classList.remove('has-file');
+            uploadName.textContent = 'Add document';
+            uploadHint.textContent = 'PDF, DOCX, TXT, and more';
         }
     }
 
@@ -272,7 +716,8 @@
         const div = document.createElement('div');
         div.className = 'msg user';
         div.textContent = text;
-        chatEl.appendChild(div);
+        const inner = chatEl.querySelector('.chat-inner') || chatEl;
+        inner.appendChild(div);
         scrollChat();
         return div;
     }
@@ -280,14 +725,17 @@
     function appendAssistant() {
         const wrapper = document.createElement('div');
         wrapper.className = 'msg assistant';
+        wrapper.classList.add('generating');
         const body = document.createElement('div');
         body.className = 'body';
+        body.innerHTML = 'Thinking<span class="generating-dots"><i></i><i></i><i></i></span>';
         const cites = document.createElement('div');
         cites.className = 'citations';
         cites.style.display = 'none';
         wrapper.appendChild(body);
         wrapper.appendChild(cites);
-        chatEl.appendChild(wrapper);
+        const inner = chatEl.querySelector('.chat-inner') || chatEl;
+        inner.appendChild(wrapper);
         scrollChat();
         return { wrapper, body, cites };
     }
@@ -296,7 +744,8 @@
         const div = document.createElement('div');
         div.className = 'msg error';
         div.textContent = message;
-        chatEl.appendChild(div);
+        const inner = chatEl.querySelector('.chat-inner') || chatEl;
+        inner.appendChild(div);
         scrollChat();
     }
 
@@ -313,12 +762,12 @@
             ? `<span class="badge tier-semantic">${escapeHtml(tier)}</span>`
             : '';
         citationsEl.style.display = 'block';
-        citationsEl.innerHTML = `<div style="margin-bottom:6px">Sources ${tierBadge}</div>` +
+        citationsEl.innerHTML = `<div class="citations-header"><span class="citations-title">Sources · ${citations.length}</span>${tierBadge}</div>` +
             citations.map(c => `
                 <details>
                     <summary>[${c.n}] <span class="source-tag">${escapeHtml(c.sourceName ?? 'unknown')}</span>
                         ${c.chunkIndex != null ? '#' + c.chunkIndex : ''}
-                        — score ${c.score?.toFixed(4) ?? ''}</summary>
+                        <span class="source-meta">· source excerpt</span></summary>
                     <div class="snippet">${escapeHtml(c.snippet ?? '')}</div>
                 </details>
             `).join('');
@@ -330,14 +779,28 @@
         if (hint) hint.remove();
 
         appendUser(query);
-        const { body, cites } = appendAssistant();
+        const { wrapper, body, cites } = appendAssistant();
         sendBtn.disabled = true;
         queryEl.disabled = true;
+        sendBtn.textContent = 'Thinking';
 
         let detectedTier = null;
         let deltaCount = 0;
 
         try {
+            if (IS_STATIC_PREVIEW) {
+                await new Promise(resolve => setTimeout(resolve, 500));
+                wrapper.classList.remove('generating');
+                body.textContent = 'This is a UI preview. Start the SemanticBase backend to search uploaded documents and generate grounded answers.';
+                renderCitations(cites, [{
+                    n: 1,
+                    sourceName: 'Preview mode',
+                    chunkIndex: null,
+                    score: 1,
+                    snippet: 'Connect the Spring backend and add documents to enable retrieval and citations.'
+                }], 'preview');
+                return;
+            }
             const res = await fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
@@ -386,10 +849,14 @@
                 }
             }
         } catch (e) {
+            wrapper.remove();
             appendError(e.message || String(e));
         } finally {
             sendBtn.disabled = false;
             queryEl.disabled = false;
+            sendBtn.textContent = 'Send';
+            wrapper.classList.remove('generating');
+            if (!body.textContent.trim()) body.textContent = 'No answer was generated.';
             queryEl.focus();
         }
     }
@@ -404,6 +871,9 @@
                 console.warn('bad citations event', data);
             }
         } else if (event === 'delta') {
+            const wrapper = bodyEl.closest('.msg.assistant');
+            if (wrapper) wrapper.classList.remove('generating');
+            if (bodyEl.textContent.startsWith('Thinking')) bodyEl.textContent = '';
             bodyEl.textContent += data;
             scrollChat();
         } else if (event === 'done') {
@@ -412,6 +882,10 @@
     }
 
     async function purgeCache() {
+        if (IS_STATIC_PREVIEW) {
+            toast('Preview mode: cache is handled by the backend.', 'ok');
+            return;
+        }
         if (!confirm(`Purge all cached answers for tenant "${TENANT}"?`)) return;
         try {
             const res = await fetch(`/api/cache/${TENANT}`, { method: 'DELETE' });
@@ -447,6 +921,58 @@
     }
     queryEl.addEventListener('input', autoResize);
     $('#purgeBtn').addEventListener('click', purgeCache);
+    fileInput.addEventListener('change', () => {
+        const file = fileInput.files[0];
+        uploadBtn.disabled = !file;
+        uploadDrop.classList.toggle('has-file', Boolean(file));
+        if (file) {
+            uploadName.textContent = file.name;
+            uploadHint.textContent = fmtBytes(file.size);
+        } else {
+            uploadName.textContent = 'Add document';
+            uploadHint.textContent = 'PDF, DOCX, TXT, and more';
+        }
+    });
+    documentsToggle.addEventListener('click', () => {
+        const open = sidebar.classList.toggle('open');
+        documentsToggle.setAttribute('aria-expanded', String(open));
+    });
+    sidebarClose.addEventListener('click', () => {
+        sidebar.classList.remove('open');
+        documentsToggle.setAttribute('aria-expanded', 'false');
+    });
+    newChatBtn.addEventListener('click', () => {
+        chatEl.innerHTML = `
+            <div class="chat-inner">
+                <div class="hint">
+                    <div class="hint-mark">SB</div>
+                    <h3>What can I help you find?</h3>
+                    <p>Ask questions across your documents. Answers include source citations.</p>
+                    <div class="suggestions">
+                        <button type="button" class="suggestion" data-query="Summarize the most important insights">Summarize the key insights</button>
+                        <button type="button" class="suggestion" data-query="What are the main risks or open issues?">Find risks and open issues</button>
+                        <button type="button" class="suggestion" data-query="Compare the main recommendations across the documents">Compare recommendations</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.querySelectorAll('.suggestion').forEach(button => {
+            button.addEventListener('click', () => {
+                queryEl.value = button.dataset.query;
+                autoResize();
+                $('#composer').requestSubmit();
+            });
+        });
+        queryEl.value = '';
+        queryEl.focus();
+    });
+    document.querySelectorAll('.suggestion').forEach(button => {
+        button.addEventListener('click', () => {
+            queryEl.value = button.dataset.query;
+            autoResize();
+            $('#composer').requestSubmit();
+        });
+    });
 
     refreshDocs();
     queryEl.focus();
