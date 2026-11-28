@@ -13,6 +13,8 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
@@ -40,11 +42,20 @@ public class IngestController {
         String sourceName = file.getOriginalFilename() != null
                 ? file.getOriginalFilename() : "unnamed";
 
-        IngestResult result = ingestion.submit(file.getBytes(), contentType, sourceName, tenantId);
-
-        HttpStatus status = result.duplicate() ? HttpStatus.OK : HttpStatus.ACCEPTED;
-        return ResponseEntity.status(status)
-                .body(new IngestResponse(result.documentId(), result.status(), result.duplicate()));
+        Path stagedUpload = Files.createTempFile("semanticbase-ingest-", ".upload");
+        boolean handedOff = false;
+        try {
+            file.transferTo(stagedUpload);
+            IngestResult result = ingestion.submit(stagedUpload, contentType, sourceName, tenantId);
+            handedOff = !result.duplicate();
+            HttpStatus status = result.duplicate() ? HttpStatus.OK : HttpStatus.ACCEPTED;
+            return ResponseEntity.status(status)
+                    .body(new IngestResponse(result.documentId(), result.status(), result.duplicate()));
+        } finally {
+            if (!handedOff) {
+                Files.deleteIfExists(stagedUpload);
+            }
+        }
     }
 
     @GetMapping("/documents/{id}")
