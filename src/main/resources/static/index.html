@@ -608,7 +608,9 @@
     const uploadName = $('#uploadName');
     const uploadHint = $('#uploadHint');
     const readyStatus = $('#readyStatus');
-    const readyDot = null;
+    const pendingStreamUpdates = new WeakMap();
+    let docsSignature = null;
+    let docPollTimer = null;
 
     function toast(msg, kind = 'ok') {
         toastEl.textContent = msg;
@@ -634,43 +636,51 @@
             documentCount.textContent = '0';
             readyStatus.textContent = 'Add documents to begin';
             docsEl.innerHTML = '<div class="docs-empty">No documents yet.<br>Add one to start asking questions.</div>';
-            return;
+            return [];
         }
         try {
             const res = await fetch(`/api/documents?tenantId=${TENANT}&limit=50`);
             if (!res.ok) throw new Error('list docs failed');
             const list = await res.json();
-            documentCount.textContent = list.length;
-            const completed = list.filter(d => d.status === 'COMPLETED').length;
-            if (completed > 0) {
-                readyStatus.textContent = `${completed} document${completed === 1 ? '' : 's'} ready`;
-            } else if (list.length > 0) {
-                readyStatus.textContent = 'Documents processing';
-            } else {
-                readyStatus.textContent = 'Add documents to begin';
-            }
-            docsEl.innerHTML = list.length === 0
-                ? '<div class="docs-empty">No documents yet.<br>Add one to start asking questions.</div>'
-                : list.map(d => {
-                    const extension = (d.sourceName || '').split('.').pop();
-                    const shortExtension = /^[a-z0-9]{1,5}$/i.test(extension) ? extension : 'file';
-                    return `
-                        <div class="doc">
-                            <div class="doc-top">
-                                <div class="file-icon">${escapeHtml(shortExtension)}</div>
-                                <div class="doc-info">
-                                    <div class="name">${escapeHtml(d.sourceName)}</div>
-                                    <div class="meta">
-                                        <span class="badge ${d.status}">${d.status}</span>
-                                        <span>${fmtBytes(d.byteSize)}</span>
+            const signature = list
+                .map(d => `${d.id}:${d.status}:${d.sourceName}:${d.byteSize}`)
+                .join('|');
+            if (signature !== docsSignature) {
+                docsSignature = signature;
+                documentCount.textContent = list.length;
+                const completed = list.filter(d => d.status === 'COMPLETED').length;
+                if (completed > 0) {
+                    readyStatus.textContent = `${completed} document${completed === 1 ? '' : 's'} ready`;
+                } else if (list.length > 0) {
+                    readyStatus.textContent = 'Documents processing';
+                } else {
+                    readyStatus.textContent = 'Add documents to begin';
+                }
+                docsEl.innerHTML = list.length === 0
+                    ? '<div class="docs-empty">No documents yet.<br>Add one to start asking questions.</div>'
+                    : list.map(d => {
+                        const extension = (d.sourceName || '').split('.').pop();
+                        const shortExtension = /^[a-z0-9]{1,5}$/i.test(extension) ? extension : 'file';
+                        return `
+                            <div class="doc">
+                                <div class="doc-top">
+                                    <div class="file-icon">${escapeHtml(shortExtension)}</div>
+                                    <div class="doc-info">
+                                        <div class="name">${escapeHtml(d.sourceName)}</div>
+                                        <div class="meta">
+                                            <span class="badge ${d.status}">${d.status}</span>
+                                            <span>${fmtBytes(d.byteSize)}</span>
+                                        </div>
                                     </div>
                                 </div>
                             </div>
-                        </div>
-                    `;
-                }).join('');
+                        `;
+                    }).join('');
+            }
+            return list;
         } catch (e) {
             console.error(e);
+            return null;
         }
     }
 
@@ -708,8 +718,14 @@
 
     function pollDocs(times) {
         if (times <= 0) return;
-        refreshDocs();
-        setTimeout(() => pollDocs(times - 1), 1500);
+        clearTimeout(docPollTimer);
+        refreshDocs().then(list => {
+            if (!Array.isArray(list)) return;
+            const processing = list.some(d => d.status === 'PENDING' || d.status === 'PROCESSING');
+            if (processing && times > 1) {
+                docPollTimer = setTimeout(() => pollDocs(times - 1), 1500);
+            }
+        });
     }
 
     function appendUser(text) {
@@ -784,7 +800,6 @@
         queryEl.disabled = true;
         sendBtn.textContent = 'Thinking';
 
-        let detectedTier = null;
         let deltaCount = 0;
 
         try {
@@ -852,6 +867,7 @@
             wrapper.remove();
             appendError(e.message || String(e));
         } finally {
+            flushStreamUpdate(body);
             sendBtn.disabled = false;
             queryEl.disabled = false;
             sendBtn.textContent = 'Send';
@@ -871,14 +887,34 @@
                 console.warn('bad citations event', data);
             }
         } else if (event === 'delta') {
-            const wrapper = bodyEl.closest('.msg.assistant');
-            if (wrapper) wrapper.classList.remove('generating');
-            if (bodyEl.textContent.startsWith('Thinking')) bodyEl.textContent = '';
-            bodyEl.textContent += data;
-            scrollChat();
+            queueStreamUpdate(bodyEl, data);
         } else if (event === 'done') {
-            // no-op
+            flushStreamUpdate(bodyEl);
         }
+    }
+
+    function queueStreamUpdate(bodyEl, text) {
+        let update = pendingStreamUpdates.get(bodyEl);
+        if (!update) {
+            update = { text: '', frame: 0 };
+            pendingStreamUpdates.set(bodyEl, update);
+        }
+        update.text += text;
+        if (!update.frame) {
+            update.frame = requestAnimationFrame(() => flushStreamUpdate(bodyEl));
+        }
+    }
+
+    function flushStreamUpdate(bodyEl) {
+        const update = pendingStreamUpdates.get(bodyEl);
+        if (!update) return;
+        if (update.frame) cancelAnimationFrame(update.frame);
+        pendingStreamUpdates.delete(bodyEl);
+        const wrapper = bodyEl.closest('.msg.assistant');
+        if (wrapper) wrapper.classList.remove('generating');
+        if (bodyEl.textContent.startsWith('Thinking')) bodyEl.textContent = '';
+        bodyEl.textContent += update.text;
+        scrollChat();
     }
 
     async function purgeCache() {
