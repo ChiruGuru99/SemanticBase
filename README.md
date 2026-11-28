@@ -10,7 +10,7 @@ Documents are ingested and stored on your own infrastructure. Embeddings and ans
 
 - Java 17, Spring Boot 3.4, Spring AI 1.0, Spring Cloud Config 2024.0
 - Postgres 17 + pgvector (HNSW index, 768-dim embeddings)
-- Apache Tika 3 for ingestion
+- Apache Tika 3 for PDF, Microsoft Office, OpenDocument, text/code, HTML, and XML ingestion
 - Any OpenAI-compatible chat provider: Groq, Cloudflare Workers AI, NVIDIA NIM, Azure AI Foundry, or self-hosted vLLM
 - Any OpenAI-compatible embedding provider with 768-dim output: Ollama (`nomic-embed-text`), Cloudflare Workers AI, OpenAI, Azure
 - Memurai/Redis for semantic + exact-match answer cache
