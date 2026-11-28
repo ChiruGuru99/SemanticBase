@@ -19,12 +19,10 @@ jobs:
           java-version: '17'
           cache: maven
 
-      # mvnw is committed from Windows without the executable bit.
-      - run: chmod +x mvnw
-
       # Runners ship Docker, so the Testcontainers integration tests run here instead of being skipped.
       # Evals are excluded by default (see eval.yml).
-      - run: ./mvnw -B test
+      - name: Verify unit and integration test packs
+        run: ./mvnw -B verify
 
       - if: always()
         uses: actions/upload-artifact@v7

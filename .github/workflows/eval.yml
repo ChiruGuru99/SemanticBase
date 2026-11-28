@@ -54,8 +54,6 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - run: chmod +x mvnw
-
       - name: Check secrets
         run: |
           if [ -z "$LLM_API_KEY" ]; then
