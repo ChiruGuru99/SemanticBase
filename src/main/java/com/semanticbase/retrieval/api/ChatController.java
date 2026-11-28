@@ -21,11 +21,12 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 
 @RestController
 @RequestMapping("/api")
@@ -58,9 +59,18 @@ public class ChatController {
     public Flux<ServerSentEvent<String>> chat(@Valid @RequestBody ChatRequest request) {
         String tenant = request.tenantId() == null ? DEFAULT_TENANT : request.tenantId();
         Timer.Sample chatSample = Timer.start(meterRegistry);
-        AtomicLong startNanos = new AtomicLong(System.nanoTime());
 
-        Optional<CachedAnswer> cached = cache.lookup(tenant, request.query());
+        return Mono.fromCallable(() -> cache.lookup(tenant, request.query()))
+                .subscribeOn(Schedulers.boundedElastic())
+                .flatMapMany(cached -> streamResponse(cached, request.query(), tenant, chatSample))
+                .doOnError(err -> chatSample.stop(
+                        meterRegistry.timer("semanticbase.chat.duration", "outcome", "error")));
+    }
+
+    private Flux<ServerSentEvent<String>> streamResponse(Optional<CachedAnswer> cached,
+                                                           String query,
+                                                           String tenant,
+                                                           Timer.Sample chatSample) {
         if (cached.isPresent()) {
             CachedAnswer ans = cached.get();
             chatSample.stop(meterRegistry.timer("semanticbase.chat.duration", "outcome", "cache_hit"));
@@ -71,24 +81,32 @@ public class ChatController {
             );
         }
 
-        List<RetrievedChunk> chunks = retrieval.retrieve(request.query(), tenant);
-        meterRegistry.summary("semanticbase.retrieval.results").record(chunks.size());
+        return retrieval.retrieveAsync(query, tenant)
+                .flatMapMany(chunks -> {
+                    meterRegistry.summary("semanticbase.retrieval.results").record(chunks.size());
+                    if (chunks.isEmpty()) {
+                        chatSample.stop(meterRegistry.timer(
+                                "semanticbase.chat.duration", "outcome", "no_context"));
+                        return Flux.just(
+                                sse("citations", "[]"),
+                                sse("delta", "I don't know based on the available documents."),
+                                sse("done", "")
+                        );
+                    }
+                    return streamLiveAnswer(query, tenant, chunks, chatSample);
+                });
+    }
 
-        if (chunks.isEmpty()) {
-            chatSample.stop(meterRegistry.timer("semanticbase.chat.duration", "outcome", "no_context"));
-            return Flux.just(
-                    sse("citations", "[]"),
-                    sse("delta", "I don't know based on the available documents."),
-                    sse("done", "")
-            );
-        }
-
+    private Flux<ServerSentEvent<String>> streamLiveAnswer(String query,
+                                                            String tenant,
+                                                            List<RetrievedChunk> chunks,
+                                                            Timer.Sample chatSample) {
         List<Citation> citations = renderCitations(chunks);
-        Prompt prompt = promptBuilder.build(request.query(), chunks);
-
+        Prompt prompt = promptBuilder.build(query, chunks);
         StringBuilder fullAnswer = new StringBuilder();
 
-        Flux<ServerSentEvent<String>> citationEvent = Flux.just(sse("citations", toJson(citations)));
+        Flux<ServerSentEvent<String>> citationEvent =
+                Flux.just(sse("citations", toJson(citations)));
         Flux<ServerSentEvent<String>> tokens = chatClient.prompt()
                 .system(prompt.system())
                 .user(prompt.user())
@@ -96,19 +114,18 @@ public class ChatController {
                 .content()
                 .doOnNext(t -> { if (t != null) fullAnswer.append(t); })
                 .map(t -> sse("delta", t));
+        Mono<ServerSentEvent<String>> doneEvent = Mono.fromRunnable(() -> {
+                    String answer = fullAnswer.toString();
+                    if (!answer.isBlank()) {
+                        cache.store(tenant, query, answer, citations);
+                    }
+                    chatSample.stop(meterRegistry.timer(
+                            "semanticbase.chat.duration", "outcome", "live"));
+                })
+                .subscribeOn(Schedulers.boundedElastic())
+                .thenReturn(sse("done", ""));
 
-        Flux<ServerSentEvent<String>> doneEvent = Flux.defer(() -> {
-            String answer = fullAnswer.toString();
-            if (!answer.isBlank()) {
-                cache.store(tenant, request.query(), answer, citations);
-            }
-            chatSample.stop(meterRegistry.timer("semanticbase.chat.duration", "outcome", "live"));
-            return Flux.just(sse("done", ""));
-        });
-
-        return Flux.concat(citationEvent, tokens, doneEvent)
-                .doOnError(err -> chatSample.stop(
-                        meterRegistry.timer("semanticbase.chat.duration", "outcome", "error")));
+        return Flux.concat(citationEvent, tokens, doneEvent);
     }
 
     private List<Citation> renderCitations(List<RetrievedChunk> chunks) {
