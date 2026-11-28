@@ -1,8 +1,25 @@
 package com.semanticbase.cache.redis;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.semanticbase.cache.CacheProperties;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.data.redis.core.Cursor;
+import org.springframework.data.redis.core.ScanOptions;
+import org.springframework.data.redis.core.StringRedisTemplate;
+
+import java.time.Duration;
+import java.util.Collection;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class RedisSemanticCacheTest {
 
@@ -65,6 +82,35 @@ class RedisSemanticCacheTest {
         // Redis glob '*' == regex '.*' here; no other glob chars in these keys.
         assertThat(t10Key.matches(pattern.replace("*", ".*"))).isFalse();
         assertThat(CacheKeys.exactKey("t1", "q").matches(pattern.replace("*", ".*"))).isTrue();
+    }
+
+    @Test
+    void purgePatternEscapesRedisGlobCharacters() {
+        assertThat(CacheKeys.exactKeyPattern("tenant*1?[x]"))
+                .isEqualTo("sb:cache:exact:tenant\\*1\\?\\[x\\]:*");
+    }
+
+    @Test
+    void purgeScansKeysInsteadOfBlockingWithKeysCommand() {
+        StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        Cursor<String> cursor = mock(Cursor.class);
+        AtomicInteger index = new AtomicInteger();
+        when(redis.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(cursor.hasNext()).thenAnswer(invocation -> index.get() < 2);
+        when(cursor.next()).thenAnswer(invocation -> "key-" + index.getAndIncrement());
+        when(redis.delete(anyCollection())).thenReturn(2L);
+        when(redis.delete(CacheKeys.semanticListKey("tenant"))).thenReturn(true);
+
+        CacheProperties props = new CacheProperties(
+                true, Duration.ofMinutes(1), new CacheProperties.Semantic(0.97d, 10));
+        RedisSemanticCache cache = new RedisSemanticCache(
+                redis, mock(EmbeddingModel.class), new ObjectMapper(), props, new SimpleMeterRegistry());
+
+        assertThat(cache.purge("tenant")).isEqualTo(3L);
+        verify(redis, never()).keys(any(String.class));
+        verify(redis).delete(org.mockito.ArgumentMatchers.<Collection<String>>argThat(
+                keys -> keys.size() == 2));
+        verify(cursor).close();
     }
 
     private static org.assertj.core.data.Offset<Double> within(double v) {

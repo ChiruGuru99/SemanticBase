@@ -10,19 +10,20 @@ import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.embedding.EmbeddingModel;
+import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.HashSet;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
-import java.util.Set;
 
 @Component
 public class RedisSemanticCache implements SemanticCache {
 
     private static final Logger log = LoggerFactory.getLogger(RedisSemanticCache.class);
+    private static final int PURGE_BATCH_SIZE = 100;
 
     private final StringRedisTemplate redis;
     private final EmbeddingModel embeddingModel;
@@ -119,17 +120,37 @@ public class RedisSemanticCache implements SemanticCache {
     @Override
     public long purge(String tenantId) {
         try {
-            Set<String> keys = new HashSet<>();
-            Set<String> exact = redis.keys(CacheKeys.exactKeyPattern(tenantId));
-            if (exact != null) keys.addAll(exact);
-            keys.add(CacheKeys.semanticListKey(tenantId));
-            Long deleted = redis.delete(keys);
-            return deleted == null ? 0L : deleted;
+            long deleted = 0L;
+            ScanOptions options = ScanOptions.scanOptions()
+                    .match(CacheKeys.exactKeyPattern(tenantId))
+                    .count(PURGE_BATCH_SIZE)
+                    .build();
+            try (var cursor = redis.scan(options)) {
+                List<String> batch = new ArrayList<>(PURGE_BATCH_SIZE);
+                while (cursor.hasNext()) {
+                    batch.add(cursor.next());
+                    if (batch.size() == PURGE_BATCH_SIZE) {
+                        deleted += delete(batch);
+                        batch.clear();
+                    }
+                }
+                if (!batch.isEmpty()) {
+                    deleted += delete(batch);
+                }
+            }
+            boolean semanticDeleted = Boolean.TRUE.equals(
+                    redis.delete(CacheKeys.semanticListKey(tenantId)));
+            return deleted + (semanticDeleted ? 1L : 0L);
         } catch (Exception e) {
             log.warn("Cache purge failed for tenant {}", tenantId, e);
             meterRegistry.counter("semanticbase.cache.error", "op", "purge").increment();
             return 0L;
         }
+    }
+
+    private long delete(List<String> keys) {
+        Long deleted = redis.delete(keys);
+        return deleted == null ? 0L : deleted;
     }
 
     static double cosine(float[] a, float[] b) {
