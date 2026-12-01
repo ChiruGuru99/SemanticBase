@@ -8,7 +8,7 @@ Documents are ingested and stored on your own infrastructure. Embeddings and ans
 
 ## Stack
 
-- Java 17, Spring Boot 3.4, Spring AI 1.0, Spring Cloud Config 2024.0
+- Java 17, Spring Boot 3.4, Spring Security OAuth2 Resource Server, Spring AI 1.0, Spring Cloud Config 2024.0
 - Postgres 17 + pgvector (HNSW index, 768-dim embeddings)
 - Apache Tika 3 for PDF, Microsoft Office, OpenDocument, text/code, HTML, and XML ingestion
 - Any OpenAI-compatible chat provider: Groq, Cloudflare Workers AI, NVIDIA NIM, Azure AI Foundry, or self-hosted vLLM
@@ -23,7 +23,8 @@ Documents are ingested and stored on your own infrastructure. Embeddings and ans
 - RAG chat with citations, streaming via SSE
 - Two-tier answer cache (exact-match SHA + semantic cosine, tenant-scoped)
 - Minimal browser UI at `/`
-- Observability: Prometheus metrics
+- JWT-authenticated API with claim-derived tenant isolation
+- Public liveness health checks and authority-protected Prometheus metrics
 
 Out of scope for v1: MCP tool integration, cross-encoder reranker (kept as a no-op interface), OCR.
 
@@ -37,6 +38,7 @@ Out of scope for v1: MCP tool integration, cross-encoder reranker (kept as a no-
   ollama pull nomic-embed-text
   ```
 - Spring Cloud Config Server running on `http://localhost:8888` (or set `CONFIG_SERVER_URL`)
+- An OIDC/JWT issuer that publishes signing keys and issues access tokens for this API
 - An API key for a chat provider (see [Chat providers](#chat-providers)); the config template uses Groq's free tier
 
 ## Configuration model
@@ -70,6 +72,8 @@ Startup is **fail-fast**: if the config server is unreachable on launch, the app
    ```
 4. Set the secrets as env vars on the SemanticBase host (PowerShell):
    ```powershell
+   $env:IDENTITY_ISSUER_URI = "https://issuer.example"
+   $env:IDENTITY_AUDIENCE = "semanticbase-api"
    $env:SPRING_DATASOURCE_PASSWORD = "postgres"
    $env:LLM_API_KEY = "..."
    $env:EMBEDDING_API_KEY = "..."   # any non-empty value for Ollama
@@ -81,16 +85,48 @@ Startup is **fail-fast**: if the config server is unreachable on launch, the app
 6. Open the UI: http://localhost:8080
 7. Health check: http://localhost:8080/actuator/health
 
+The supplied static UI is not an OAuth client. Direct browser API calls must therefore pass through an
+authenticated reverse proxy/BFF that supplies the bearer token upstream, or the page must be embedded in an
+identity-aware frontend. Do not disable resource-server security to make the UI reachable.
+
 ## Environment variables
 
 | Env var | Default | Notes |
 |---|---|---|
+| `IDENTITY_ISSUER_URI` | *(required)* | OIDC issuer URI. Tokens must have the exact `iss` claim and valid signature/expiry. |
+| `IDENTITY_AUDIENCE` | *(required)* | Exact audience this API accepts. |
+| `IDENTITY_JWK_SET_URI` | OIDC discovery result | Optional direct JWKS endpoint. Set when metadata discovery is unavailable; issuer validation still applies. |
+| `IDENTITY_TENANT_CLAIM` | `tenant_id` | JWT string claim used as the tenant ID. The token value is the sole tenant source for HTTP requests. |
+| `IDENTITY_MONITORING_AUTHORITY` | `SCOPE_monitoring.read` | Granted authority required for `/actuator/**` except public health probes. |
+| `SEMANTICBASE_SECURITY_ENABLED` | `true` | Emergency/test switch. Keep `true` in deployed environments. Test/eval profiles may disable it. |
+| `SEMANTICBASE_DEVELOPMENT_TENANT` | `test` | Fixed tenant used only when security is disabled; never a production setting. |
 | `CONFIG_SERVER_URL` | `http://localhost:8888` | Spring Cloud Config Server URL |
 | `SPRING_PROFILES_ACTIVE` | `local` | Selects which `semanticbase-{profile}.yml` to overlay |
 | `SPRING_DATASOURCE_PASSWORD` | *(required)* | Resolved by config server template |
 | `LLM_API_KEY` | *(required)* | Chat provider API key; resolved by config server template |
 | `EMBEDDING_API_KEY` | *(required)* | Embedding provider API key (any non-empty value for Ollama); resolved by config server template |
 | `SERVER_PORT` | `8080` | |
+
+## Identity, authorization, and tenant isolation
+
+SemanticBase is a stateless OAuth2 resource server. `/api/**` requires a bearer access token. The JWT must pass
+signature, issuer, lifetime, and audience validation. The configured tenant claim must be a scalar, non-blank
+string of at most 64 characters; missing, collection-valued, malformed, or oversized claims receive `403`.
+
+The request body, multipart fields, query string, and path never select a tenant. This applies to document list/get,
+ingestion, retrieval/chat, and cache purge. A document ID owned by another tenant returns `404`, and cache keys are
+always written and purged under the claim-derived tenant. Retrieval's vector and lexical searches both receive that
+same tenant value.
+
+`GET /actuator/health`, `/actuator/health/liveness`, and `/actuator/health/readiness` return public status only.
+Health details are disabled. Metrics, Prometheus, and all other Actuator endpoints require the configured monitoring
+authority. For the default `SCOPE_monitoring.read`, configure the issuer to grant a `monitoring.read` scope to the
+monitoring credential.
+
+When running tests, `application-test.yml` disables the resource server so tests do not contact an identity provider
+and assigns a fixed `test` tenant. Security-focused tests override that switch and use Spring Security's mocked JWT
+authentication; the audience validator is tested independently. The manual eval workflow uses the same isolated
+opt-out with an `eval` tenant. Security must remain enabled outside these controlled profiles.
 
 ## Chat providers
 
@@ -114,7 +150,8 @@ providers. Set `spring.ai.openai.embedding.base-url` and `spring.ai.openai.embed
 and the key in `EMBEDDING_API_KEY`. Groq serves no embedding models.
 
 The schema stores 768-dim vectors, so the model must output 768 dimensions. Vectors from different models are not
-comparable: after switching, re-ingest your documents and purge the answer cache (`DELETE /api/cache/{tenantId}`).
+Comparable: after switching, re-ingest your documents and purge the current tenant's answer cache
+(`DELETE /api/cache` with that tenant's bearer token).
 
 | Provider | `model` | `base-url` | Cost | Notes |
 |---|---|---|---|---|
@@ -138,6 +175,10 @@ Start the app, then:
 ```powershell
 .\mvnw.cmd test -Peval
 ```
+
+For an isolated manual eval, set `SEMANTICBASE_SECURITY_ENABLED=false` and
+`SEMANTICBASE_DEVELOPMENT_TENANT=eval` before starting the app. The eval workflow sets these two values itself.
+Never use this bypass for a shared or deployed instance; production eval calls must instead supply real bearer tokens.
 
 Settings live in [eval.properties](src/test/resources/eval/eval.properties) (`eval.base-url`, `eval.delay-ms`); override one-off with
 `-Deval.base-url=...` or `-Deval.delay-ms=10000` to stay under a free tier's per-minute token limit.

@@ -1,8 +1,8 @@
 package com.semanticbase.cache.api;
 
 import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.security.TenantResolver;
 import org.springframework.web.bind.annotation.DeleteMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -13,14 +13,17 @@ import java.util.Map;
 public class CacheController {
 
     private final SemanticCache cache;
+    private final TenantResolver tenants;
 
-    public CacheController(SemanticCache cache) {
+    public CacheController(SemanticCache cache, TenantResolver tenants) {
         this.cache = cache;
+        this.tenants = tenants;
     }
 
-    @DeleteMapping("/{tenantId}")
-    public Map<String, Object> purge(@PathVariable String tenantId) {
-        long deleted = cache.purge(tenantId);
-        return Map.of("tenantId", tenantId, "deleted", deleted);
+    @DeleteMapping
+    public Map<String, Object> purge() {
+        String tenant = tenants.currentTenant();
+        long deleted = cache.purge(tenant);
+        return Map.of("tenantId", tenant, "deleted", deleted);
     }
 }

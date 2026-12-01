@@ -44,6 +44,9 @@ jobs:
       LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
       # Ollama ignores the key; set the secret when the template points at a hosted embedding provider.
       EMBEDDING_API_KEY: ${{ secrets.EMBEDDING_API_KEY || 'unused-by-ollama' }}
+      # Isolated service containers use a fixed development tenant; production remains secure by default.
+      SEMANTICBASE_SECURITY_ENABLED: 'false'
+      SEMANTICBASE_DEVELOPMENT_TENANT: eval
 
     steps:
       - uses: actions/checkout@v7
