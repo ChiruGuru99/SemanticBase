@@ -15,13 +15,13 @@ public class SpringAiChunker {
     private static final int MAX_NUM_CHUNKS = 10_000;
     private static final boolean KEEP_SEPARATOR = true;
 
-    private final TokenTextSplitter splitter = new TokenTextSplitter(
-            CHUNK_TOKENS,
-            MIN_CHUNK_SIZE_CHARS,
-            MIN_CHUNK_LENGTH_TO_EMBED,
-            MAX_NUM_CHUNKS,
-            KEEP_SEPARATOR
-    );
+    private final TokenTextSplitter splitter = TokenTextSplitter.builder()
+            .withChunkSize(CHUNK_TOKENS)
+            .withMinChunkSizeChars(MIN_CHUNK_SIZE_CHARS)
+            .withMinChunkLengthToEmbed(MIN_CHUNK_LENGTH_TO_EMBED)
+            .withMaxNumChunks(MAX_NUM_CHUNKS)
+            .withKeepSeparator(KEEP_SEPARATOR)
+            .build();
 
     public List<String> chunk(String text) {
         if (text == null || text.isBlank()) return List.of();
