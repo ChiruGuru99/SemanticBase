@@ -18,7 +18,7 @@ Documents are ingested and stored on your own infrastructure. Embeddings and ans
 
 ## v1 scope
 
-- Hot-drop ingestion: Tika extraction, regex PII redaction, semantic chunking, embedding into pgvector
+- Durable ingestion: Tika extraction, regex PII redaction, semantic chunking, leased PostgreSQL jobs, and transactional embedding into pgvector
 - Hybrid retrieval: vector + lexical (`tsvector`) with Reciprocal Rank Fusion
 - RAG chat with citations, streaming via SSE
 - Two-tier answer cache (exact-match SHA + semantic cosine, tenant-scoped)
@@ -134,6 +134,16 @@ identity-aware frontend. Do not disable resource-server security to make the UI 
 | `REDIS_HOST` / `REDIS_PASSWORD` | `redis` / *(required in production)* | Production Redis connection |
 | `LLM_BASE_URL` / `LLM_MODEL` | *(required in production)* | Production chat endpoint and model |
 | `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | *(required in production)* | Production embedding endpoint and 768-dim model |
+| `INGESTION_ENABLED` | `true` | Set to `false` only when another application instance handles the durable job queue |
+| `INGESTION_POLL_INTERVAL` | `1s` | Poll frequency for ready durable jobs |
+| `INGESTION_STARTUP_DELAY` | `0s` | Delay before scheduled polling begins; startup recovery still runs immediately |
+| `INGESTION_JOBS_PER_POLL` | `10` | Maximum jobs drained per worker poll |
+| `INGESTION_LEASE_DURATION` | `5m` | Maximum claim lease before a stalled job can be reclaimed |
+| `INGESTION_MAX_ATTEMPTS` | `5` | Total attempts, including the first, before terminal `FAILED` |
+| `INGESTION_RETRY_INITIAL_DELAY` | `2s` | Initial exponential backoff delay |
+| `INGESTION_RETRY_MAX_DELAY` | `5m` | Maximum retry delay |
+| `INGESTION_STAGED_BYTES_RETENTION` | `24h` | Retention for original upload bytes after `COMPLETED` or terminal `FAILED` |
+| `INGESTION_CLEANUP_INTERVAL` | `1h` | Frequency for clearing expired terminal staged bytes |
 
 All production overrides and capacity settings are declared in
 [`application-production.yml`](src/main/resources/application-production.yml); required secrets deliberately
@@ -159,6 +169,27 @@ When running tests, `application-test.yml` disables the resource server so tests
 and assigns a fixed `test` tenant. Security-focused tests override that switch and use Spring Security's mocked JWT
 authentication; the audience validator is tested independently. The manual eval workflow uses the same isolated
 opt-out with an `eval` tenant. Security must remain enabled outside these controlled profiles.
+
+## Durable ingestion
+
+`POST /api/ingest` keeps its existing `202` / `200 duplicate` response behavior. New uploads and their original bytes are
+inserted atomically into `documents` and the PostgreSQL `ingestion_jobs` table. Workers claim jobs with
+`FOR UPDATE SKIP LOCKED`, a lease owner, and a lease expiry, so multiple application instances can cooperate without
+an in-memory handoff. PENDING jobs and expired PROCESSING leases are recovered on startup; the lease duration is the
+maximum delay before work abandoned by a crashed worker becomes eligible again.
+
+Failures retry with bounded exponential backoff. `semanticbase.ingestion.max-attempts` limits total attempts; terminal
+failures remain visible on `/api/documents` with the attempt count, last error, and completion time. Chunk replacement
+is fenced by the current lease and runs as one transaction: existing chunks for that document and tenant are deleted,
+all new batches are inserted, the tenant cache is invalidated, and only then is the job marked `COMPLETED`. A failure
+rolls back the chunk transaction and cannot expose a partial document.
+Cache keys carry a tenant generation captured before retrieval, so a response already in flight cannot repopulate
+stale cache keys after an ingestion invalidation.
+
+Pending upload bytes remain staged for recovery. Bytes for terminal jobs are cleared after
+`semanticbase.ingestion.staged-bytes-retention` (24 hours by default); metadata and errors remain. Ingestion metrics are
+exported under `semanticbase.ingestion.jobs`, `semanticbase.ingestion.queue`,
+`semanticbase.ingestion.duration`, and `semanticbase.ingestion.attempts`.
 
 ## Chat providers
 
@@ -232,7 +263,7 @@ The default `mvnw test` excludes evals; it runs the unit tests plus Testcontaine
 
 ## Data flow
 
-- **What stays local:** extraction (Tika), PII redaction and storage (Postgres, Redis) run on your infrastructure. Original files never leave it.
+- **What stays local:** extraction (Tika), PII redaction and storage (Postgres, Redis) run on your infrastructure. Original files never leave it. Pending originals are staged in PostgreSQL until processing is complete or they reach the configured terminal retention.
 - **What leaves:** with a hosted embedding provider, every redacted chunk is sent to it at ingestion, and each question at query time. With local Ollama, neither leaves. The chat provider receives the question and the top retrieved chunks (PII-redacted) at query time. With a hosted provider that text is processed on their infrastructure under their data policy; check whether a free tier trains on prompts before using real documents.
 - For no third-party processing, use Ollama for embeddings and point `spring.ai.openai.base-url` at a vLLM server you control. Reaching it through a public tunnel such as ngrok still routes traffic through the tunnel provider.
 

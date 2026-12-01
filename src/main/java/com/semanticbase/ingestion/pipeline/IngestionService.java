@@ -1,179 +1,47 @@
 package com.semanticbase.ingestion.pipeline;
 
-import com.semanticbase.cache.SemanticCache;
-import com.semanticbase.ingestion.chunk.SpringAiChunker;
 import com.semanticbase.ingestion.domain.Document;
 import com.semanticbase.ingestion.domain.IngestionStatus;
-import com.semanticbase.ingestion.extract.ExtractedDocument;
-import com.semanticbase.ingestion.extract.TikaExtractor;
-import com.semanticbase.ingestion.pii.PiiRedactor;
 import com.semanticbase.security.TenantId;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.springframework.ai.vectorstore.VectorStore;
-import org.springframework.context.annotation.Lazy;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
 @Service
 public class IngestionService {
 
-    private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
-    private static final int VECTOR_BATCH_SIZE = 100;
-
-    private final TikaExtractor extractor;
-    private final PiiRedactor redactor;
-    private final SpringAiChunker chunker;
-    private final VectorStore vectorStore;
     private final DocumentRepository documents;
-    private final SemanticCache cache;
-    // Calls through the proxy so @Async applies; a plain this.processAsync() runs on the request thread.
-    private final IngestionService self;
+    private final IngestionMetrics metrics;
 
-    public IngestionService(TikaExtractor extractor,
-                            PiiRedactor redactor,
-                            SpringAiChunker chunker,
-                            VectorStore vectorStore,
-                            DocumentRepository documents,
-                            SemanticCache cache,
-                            @Lazy IngestionService self) {
-        this.extractor = extractor;
-        this.redactor = redactor;
-        this.chunker = chunker;
-        this.vectorStore = vectorStore;
+    public IngestionService(DocumentRepository documents, IngestionMetrics metrics) {
         this.documents = documents;
-        this.cache = cache;
-        this.self = self;
+        this.metrics = metrics;
     }
 
     public IngestResult submit(byte[] bytes, String contentType, String sourceName, String tenantId) {
         String tenant = TenantId.requireValid(tenantId);
-        String checksum = sha256(bytes);
-        return documents.findByTenantAndChecksum(tenant, checksum)
-                .map(existing -> new IngestResult(existing.id(), existing.status(), true))
-                .orElseGet(() -> {
-                    Document created = documents.insertPending(tenant, sourceName, contentType,
-                            bytes.length, checksum);
-                    self.processAsync(created.id(), bytes, contentType, sourceName, tenant);
-                    return new IngestResult(created.id(), IngestionStatus.PENDING, false);
-                });
+        DocumentRepository.Submission submission = documents.insertPending(
+                tenant, sourceName, contentType, bytes.length, sha256(bytes), bytes);
+        Document document = submission.document();
+        metrics.submitted(submission.duplicate());
+        return new IngestResult(document.id(), document.status(), submission.duplicate());
     }
 
     public IngestResult submit(Path path, String contentType, String sourceName, String tenantId)
             throws IOException {
-        String tenant = TenantId.requireValid(tenantId);
-        String checksum = sha256(path);
-        long byteSize = Files.size(path);
-        return documents.findByTenantAndChecksum(tenant, checksum)
-                .map(existing -> new IngestResult(existing.id(), existing.status(), true))
-                .orElseGet(() -> {
-                    Document created = documents.insertPending(tenant, sourceName, contentType,
-                            byteSize, checksum);
-                    try {
-                        self.processAsync(created.id(), path, contentType, sourceName, tenant);
-                    } catch (RuntimeException e) {
-                        documents.updateStatus(tenant, created.id(), IngestionStatus.FAILED);
-                        throw e;
-                    }
-                    return new IngestResult(created.id(), IngestionStatus.PENDING, false);
-                });
-    }
-
-    @Async("ingestionExecutor")
-    public void processAsync(UUID documentId, byte[] bytes, String contentType,
-                             String sourceName, String tenantId) {
-        try {
-            documents.updateStatus(tenantId, documentId, IngestionStatus.PROCESSING);
-            ExtractedDocument extracted = extractor.extract(bytes, contentType, sourceName);
-            processExtracted(documentId, extracted, tenantId);
-        } catch (Exception e) {
-            log.error("Ingestion failed for document {}", documentId, e);
-            documents.updateStatus(tenantId, documentId, IngestionStatus.FAILED);
-        }
-    }
-
-    @Async("ingestionExecutor")
-    public void processAsync(UUID documentId, Path path, String contentType,
-                             String sourceName, String tenantId) {
-        try {
-            documents.updateStatus(tenantId, documentId, IngestionStatus.PROCESSING);
-            ExtractedDocument extracted = extractor.extract(path, contentType, sourceName);
-            processExtracted(documentId, extracted, tenantId);
-        } catch (Exception e) {
-            log.error("Ingestion failed for document {}", documentId, e);
-            documents.updateStatus(tenantId, documentId, IngestionStatus.FAILED);
-        } finally {
-            try {
-                Files.deleteIfExists(path);
-            } catch (IOException e) {
-                log.warn("Could not delete temporary upload {}", path, e);
-            }
-        }
-    }
-
-    private void processExtracted(UUID documentId, ExtractedDocument extracted, String tenantId) {
-        String redacted = redactor.redact(extracted.text());
-        List<String> chunks = chunker.chunk(redacted);
-
-        if (chunks.isEmpty()) {
-            log.warn("Document {} produced no chunks (empty or unreadable content)", documentId);
-            documents.updateStatus(tenantId, documentId, IngestionStatus.COMPLETED);
-            return;
-        }
-
-        storeChunks(documentId, tenantId, extracted.sourceName(), chunks);
-        documents.updateStatus(tenantId, documentId, IngestionStatus.COMPLETED);
-        cache.purge(tenantId);
-        log.info("Ingested document {} ({} chunks)", documentId, chunks.size());
-    }
-
-    private void storeChunks(UUID documentId, String tenantId, String sourceName, List<String> chunks) {
-        for (int offset = 0; offset < chunks.size(); offset += VECTOR_BATCH_SIZE) {
-            int end = Math.min(offset + VECTOR_BATCH_SIZE, chunks.size());
-            List<org.springframework.ai.document.Document> batch =
-                    new java.util.ArrayList<>(end - offset);
-            for (int i = offset; i < end; i++) {
-                Map<String, Object> metadata = Map.of(
-                        "document_id", documentId.toString(),
-                        "tenant_id", tenantId,
-                        "chunk_index", i,
-                        "source_name", sourceName
-                );
-                batch.add(new org.springframework.ai.document.Document(chunks.get(i), metadata));
-            }
-            vectorStore.add(batch);
-        }
+        return submit(Files.readAllBytes(path), contentType, sourceName, tenantId);
     }
 
     private String sha256(byte[] bytes) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(md.digest(bytes));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
-    }
-
-    private String sha256(Path path) throws IOException {
-        try (InputStream input = Files.newInputStream(path)) {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                md.update(buffer, 0, read);
-            }
-            return HexFormat.of().formatHex(md.digest());
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 unavailable", e);
         }

@@ -11,5 +11,11 @@ public interface SemanticCache {
 
     void store(String tenantId, String query, String answer, List<Citation> citations);
 
+    long generation(String tenantId);
+
+    Optional<CachedAnswer> lookup(String tenantId, long generation, String query);
+
+    void store(String tenantId, long generation, String query, String answer, List<Citation> citations);
+
     long purge(String tenantId);
 }

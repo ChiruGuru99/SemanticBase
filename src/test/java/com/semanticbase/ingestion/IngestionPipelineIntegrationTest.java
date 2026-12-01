@@ -2,23 +2,51 @@ package com.semanticbase.ingestion;
 
 import com.semanticbase.AbstractIntegrationTest;
 import com.semanticbase.TestEmbeddingConfig;
+import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.ingestion.chunk.SpringAiChunker;
 import com.semanticbase.ingestion.domain.Document;
 import com.semanticbase.ingestion.domain.IngestionStatus;
+import com.semanticbase.ingestion.extract.TikaExtractor;
 import com.semanticbase.ingestion.pipeline.DocumentRepository;
 import com.semanticbase.ingestion.pipeline.IngestionService;
+import com.semanticbase.ingestion.pipeline.IngestionWorker;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.test.context.TestPropertySource;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 
 @Import(TestEmbeddingConfig.class)
+@TestPropertySource(properties = {
+        "semanticbase.ingestion.enabled=false",
+        "semanticbase.ingestion.poll-interval=100ms",
+        "semanticbase.ingestion.startup-delay=100ms",
+        "semanticbase.ingestion.jobs-per-poll=2",
+        "semanticbase.ingestion.max-attempts=2",
+        "semanticbase.ingestion.retry-initial-delay=500ms",
+        "semanticbase.ingestion.retry-max-delay=500ms"
+})
 class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
@@ -29,6 +57,27 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    IngestionWorker worker;
+
+    @SpyBean
+    TikaExtractor extractor;
+
+    @SpyBean
+    SpringAiChunker chunker;
+
+    @SpyBean
+    VectorStore vectorStore;
+
+    @SpyBean
+    SemanticCache cache;
+
+    @AfterEach
+    void resetSpies() {
+        reset(extractor, chunker, vectorStore, cache);
+        jdbc.sql("DELETE FROM documents").update();
+    }
 
     @Test
     void ingestsTextFileEndToEnd() {
@@ -44,6 +93,7 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 bytes, "text/plain", "memo.txt", "tenant-a");
         assertThat(result.documentId()).isNotNull();
         assertThat(result.duplicate()).isFalse();
+        worker.runOnce();
 
         Awaitility.await()
                 .atMost(Duration.ofSeconds(30))
@@ -92,6 +142,107 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void failedJobRetriesOnlyUntilTheConfiguredLimit() {
+        byte[] bytes = "content that must exhaust retries".getBytes(StandardCharsets.UTF_8);
+        doThrow(new IllegalStateException("forced extraction failure"))
+                .when(extractor)
+                .extract(any(byte[].class), eq("application/failure"), eq("fails.txt"));
+
+        IngestionService.IngestResult result = ingestion.submit(
+                bytes, "application/failure", "fails.txt", "retry-tenant");
+
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> {
+                    worker.runOnce();
+                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    assertThat(document.status()).isEqualTo(IngestionStatus.FAILED);
+                    assertThat(document.attemptCount()).isEqualTo(2);
+                    assertThat(document.lastError()).contains("forced extraction failure");
+                });
+
+        Boolean staged = jdbc.sql("""
+                        SELECT staged_bytes IS NOT NULL
+                        FROM ingestion_jobs
+                        WHERE document_id = :id
+                        """)
+                .param("id", result.documentId())
+                .query(Boolean.class)
+                .single();
+        assertThat(staged).isTrue();
+    }
+
+    @Test
+    void partialChunkWritesRollBackAndRetryWithoutDuplicates() {
+        List<String> chunks = IntStream.range(0, 150)
+                .mapToObj(i -> "chunk-" + i + " sufficiently useful document text")
+                .toList();
+        doReturn(chunks).when(chunker).chunk(anyString());
+        AtomicInteger writes = new AtomicInteger();
+        doAnswer(invocation -> {
+            if (writes.incrementAndGet() == 2) {
+                throw new IllegalStateException("forced second-batch failure");
+            }
+            return invocation.callRealMethod();
+        }).when(vectorStore).add(anyList());
+
+        IngestionService.IngestResult result = ingestion.submit(
+                "atomic retry source".getBytes(StandardCharsets.UTF_8),
+                "text/plain",
+                "atomic.txt",
+                "atomic-tenant");
+        worker.runOnce();
+
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(5))
+                .pollInterval(Duration.ofMillis(25))
+                .untilAsserted(() -> {
+                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    assertThat(document.status()).isEqualTo(IngestionStatus.PENDING);
+                    assertThat(document.attemptCount()).isEqualTo(1);
+                });
+        assertThat(chunkCount(result.documentId())).isZero();
+
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> {
+                    worker.runOnce();
+                    assertThat(documents.findById(result.documentId()).orElseThrow().status())
+                            .isEqualTo(IngestionStatus.COMPLETED);
+                });
+
+        assertThat(chunkCount(result.documentId())).isEqualTo(150L);
+        assertThat(documents.findById(result.documentId()).orElseThrow().attemptCount()).isEqualTo(2);
+    }
+
+    @Test
+    void cacheInvalidationFailureRollsBackChunksAndCompletion() {
+        doThrow(new IllegalStateException("forced cache invalidation failure"))
+                .when(cache)
+                .purge("cache-failure-tenant");
+
+        IngestionService.IngestResult result = ingestion.submit(
+                "durable cache invalidation test".getBytes(StandardCharsets.UTF_8),
+                "text/plain",
+                "cache.txt",
+                "cache-failure-tenant");
+
+        Awaitility.await()
+                .atMost(Duration.ofSeconds(10))
+                .pollInterval(Duration.ofMillis(100))
+                .untilAsserted(() -> {
+                    worker.runOnce();
+                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    assertThat(document.status()).isEqualTo(IngestionStatus.FAILED);
+                    assertThat(document.completedAt()).isNotNull();
+                    assertThat(document.lastError()).contains("forced cache invalidation failure");
+                });
+        assertThat(chunkCount(result.documentId())).isZero();
+    }
+
+    @Test
     void unknownDocumentNotFound() {
         assertThat(documents.findByTenantAndId("tenant-a", UUID.randomUUID())).isEmpty();
     }
@@ -107,5 +258,15 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
         IngestionService.IngestResult second = ingestion.submit(
                 bytes, "text/plain", "tenant.txt", "tenant-b");
         assertThat(second.documentId()).isNotEqualTo(first.documentId());
+    }
+
+    private long chunkCount(UUID documentId) {
+        return jdbc.sql("""
+                        SELECT COUNT(*) FROM chunks
+                        WHERE metadata->>'document_id' = :docId
+                        """)
+                .param("docId", documentId.toString())
+                .query(Long.class)
+                .single();
     }
 }

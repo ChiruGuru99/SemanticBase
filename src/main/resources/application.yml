@@ -62,6 +62,17 @@ semanticbase:
     jwk-set-uri: ${IDENTITY_JWK_SET_URI:}
     development-tenant: ${SEMANTICBASE_DEVELOPMENT_TENANT:test}
     monitoring-authority: ${IDENTITY_MONITORING_AUTHORITY:SCOPE_monitoring.read}
+  ingestion:
+    enabled: ${INGESTION_ENABLED:true}
+    poll-interval: ${INGESTION_POLL_INTERVAL:1s}
+    startup-delay: ${INGESTION_STARTUP_DELAY:0s}
+    jobs-per-poll: ${INGESTION_JOBS_PER_POLL:10}
+    lease-duration: ${INGESTION_LEASE_DURATION:5m}
+    max-attempts: ${INGESTION_MAX_ATTEMPTS:5}
+    retry-initial-delay: ${INGESTION_RETRY_INITIAL_DELAY:2s}
+    retry-max-delay: ${INGESTION_RETRY_MAX_DELAY:5m}
+    staged-bytes-retention: ${INGESTION_STAGED_BYTES_RETENTION:24h}
+    cleanup-interval: ${INGESTION_CLEANUP_INTERVAL:1h}
 
 management:
   endpoints:

@@ -12,8 +12,12 @@ public record DocumentStatusResponse(
         String contentType,
         long byteSize,
         IngestionStatus status,
+        int attemptCount,
+        String lastError,
+        Instant nextAttemptAt,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant completedAt
 ) {
     public static DocumentStatusResponse from(Document d) {
         return new DocumentStatusResponse(
@@ -22,8 +26,12 @@ public record DocumentStatusResponse(
                 d.contentType(),
                 d.byteSize(),
                 d.status(),
+                d.attemptCount(),
+                d.lastError(),
+                d.nextAttemptAt(),
                 d.createdAt(),
-                d.updatedAt()
+                d.updatedAt(),
+                d.completedAt()
         );
     }
 }

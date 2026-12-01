@@ -22,6 +22,8 @@ spring:
 semanticbase:
   security:
     enabled: false
+  cache:
+    enabled: false
 
 logging:
   level:

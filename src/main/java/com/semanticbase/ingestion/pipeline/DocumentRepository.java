@@ -5,6 +5,7 @@ import com.semanticbase.ingestion.domain.IngestionStatus;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -14,6 +15,13 @@ import java.util.UUID;
 @Repository
 public class DocumentRepository {
 
+    private static final String SELECT_DOCUMENT = """
+            SELECT id, tenant_id, source_name, content_type, byte_size,
+                   checksum_sha256, status, attempt_count, last_error,
+                   next_attempt_at, created_at, updated_at, completed_at
+            FROM documents
+            """;
+
     private final JdbcClient jdbc;
 
     public DocumentRepository(JdbcClient jdbc) {
@@ -22,30 +30,32 @@ public class DocumentRepository {
 
     public Optional<Document> findByTenantAndChecksum(String tenantId, String checksum) {
         try {
-            Document d = jdbc.sql("""
-                            SELECT id, tenant_id, source_name, content_type, byte_size,
-                                   checksum_sha256, status, created_at, updated_at
-                            FROM documents
+            Document document = jdbc.sql(SELECT_DOCUMENT + """
                             WHERE tenant_id = :tenant AND checksum_sha256 = :checksum
                             """)
                     .param("tenant", tenantId)
                     .param("checksum", checksum)
                     .query(this::mapDocument)
                     .single();
-            return Optional.of(d);
+            return Optional.of(document);
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();
         }
     }
 
-    public Document insertPending(String tenantId, String sourceName, String contentType,
-                                  long byteSize, String checksum) {
+    @Transactional
+    public Submission insertPending(String tenantId, String sourceName, String contentType,
+                                    long byteSize, String checksum, byte[] bytes) {
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
-        jdbc.sql("""
+        Optional<Document> created = jdbc.sql("""
                         INSERT INTO documents (id, tenant_id, source_name, content_type,
                                                byte_size, checksum_sha256, status, created_at, updated_at)
                         VALUES (:id, :tenant, :name, :ct, :size, :checksum, :status, :now, :now)
+                        ON CONFLICT (tenant_id, checksum_sha256) DO NOTHING
+                        RETURNING id, tenant_id, source_name, content_type, byte_size,
+                                  checksum_sha256, status, attempt_count, last_error,
+                                  next_attempt_at, created_at, updated_at, completed_at
                         """)
                 .param("id", id)
                 .param("tenant", tenantId)
@@ -55,29 +65,28 @@ public class DocumentRepository {
                 .param("checksum", checksum)
                 .param("status", IngestionStatus.PENDING.name())
                 .param("now", Timestamp.from(now))
-                .update();
-        return new Document(id, tenantId, sourceName, contentType, byteSize, checksum,
-                IngestionStatus.PENDING, now, now);
-    }
+                .query(this::mapDocument)
+                .optional();
+        if (created.isPresent()) {
+            jdbc.sql("""
+                            INSERT INTO ingestion_jobs
+                                (document_id, state, staged_bytes, next_attempt_at, created_at, updated_at)
+                            VALUES (:documentId, 'PENDING', :bytes, :now, :now, :now)
+                            """)
+                    .param("documentId", id)
+                    .param("bytes", bytes)
+                    .param("now", Timestamp.from(now))
+                    .update();
+            return new Submission(created.orElseThrow(), false);
+        }
 
-    public void updateStatus(String tenantId, UUID documentId, IngestionStatus status) {
-        jdbc.sql("""
-                        UPDATE documents
-                        SET status = :status, updated_at = :now
-                        WHERE id = :id AND tenant_id = :tenant
-                        """)
-                .param("id", documentId)
-                .param("tenant", tenantId)
-                .param("status", status.name())
-                .param("now", Timestamp.from(Instant.now()))
-                .update();
+        Document existing = findByTenantAndChecksum(tenantId, checksum).orElseThrow(
+                () -> new IllegalStateException("Duplicate document row disappeared during submission"));
+        return new Submission(existing, true);
     }
 
     public java.util.List<Document> findRecent(String tenantId, int limit) {
-        return jdbc.sql("""
-                        SELECT id, tenant_id, source_name, content_type, byte_size,
-                               checksum_sha256, status, created_at, updated_at
-                        FROM documents
+        return jdbc.sql(SELECT_DOCUMENT + """
                         WHERE tenant_id = :tenant
                         ORDER BY created_at DESC
                         LIMIT :limit
@@ -90,17 +99,14 @@ public class DocumentRepository {
 
     public Optional<Document> findByTenantAndId(String tenantId, UUID id) {
         try {
-            Document d = jdbc.sql("""
-                            SELECT id, tenant_id, source_name, content_type, byte_size,
-                                   checksum_sha256, status, created_at, updated_at
-                            FROM documents
+            Document document = jdbc.sql(SELECT_DOCUMENT + """
                             WHERE tenant_id = :tenant AND id = :id
                             """)
                     .param("tenant", tenantId)
                     .param("id", id)
                     .query(this::mapDocument)
                     .single();
-            return Optional.of(d);
+            return Optional.of(document);
         } catch (EmptyResultDataAccessException e) {
             return Optional.empty();
         }
@@ -115,8 +121,19 @@ public class DocumentRepository {
                 rs.getLong("byte_size"),
                 rs.getString("checksum_sha256"),
                 IngestionStatus.valueOf(rs.getString("status")),
+                rs.getInt("attempt_count"),
+                rs.getString("last_error"),
+                toInstant(rs, "next_attempt_at"),
                 rs.getTimestamp("created_at").toInstant(),
-                rs.getTimestamp("updated_at").toInstant()
+                rs.getTimestamp("updated_at").toInstant(),
+                toInstant(rs, "completed_at")
         );
     }
+
+    private Instant toInstant(java.sql.ResultSet rs, String column) throws java.sql.SQLException {
+        Timestamp timestamp = rs.getTimestamp(column);
+        return timestamp == null ? null : timestamp.toInstant();
+    }
+
+    public record Submission(Document document, boolean duplicate) {}
 }

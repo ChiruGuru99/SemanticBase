@@ -11,6 +11,10 @@ public record Document(
         long byteSize,
         String checksumSha256,
         IngestionStatus status,
+        int attemptCount,
+        String lastError,
+        Instant nextAttemptAt,
         Instant createdAt,
-        Instant updatedAt
+        Instant updatedAt,
+        Instant completedAt
 ) {}
