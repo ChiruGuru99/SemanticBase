@@ -21,6 +21,8 @@ public class IngestionProperties {
     private Duration retryInitialDelay = Duration.ofSeconds(2);
     private Duration retryMaxDelay = Duration.ofMinutes(5);
     private Duration stagedBytesRetention = Duration.ofHours(24);
+    @Min(1)
+    private long maxStagedBytesPerTenant = 1L << 30;
     private Duration cleanupInterval = Duration.ofHours(1);
 
     public boolean isEnabled() {
@@ -99,6 +101,14 @@ public class IngestionProperties {
             throw new IllegalArgumentException("staged-bytes-retention must not be negative");
         }
         this.stagedBytesRetention = stagedBytesRetention;
+    }
+
+    public long getMaxStagedBytesPerTenant() {
+        return maxStagedBytesPerTenant;
+    }
+
+    public void setMaxStagedBytesPerTenant(long maxStagedBytesPerTenant) {
+        this.maxStagedBytesPerTenant = maxStagedBytesPerTenant;
     }
 
     public Duration getCleanupInterval() {

@@ -168,6 +168,7 @@ identity-aware frontend. Do not disable resource-server security to make the UI 
 | `INGESTION_RETRY_INITIAL_DELAY` | `2s` | Initial exponential backoff delay |
 | `INGESTION_RETRY_MAX_DELAY` | `5m` | Maximum retry delay |
 | `INGESTION_STAGED_BYTES_RETENTION` | `24h` | Retention for original upload bytes after `COMPLETED` or terminal `FAILED` |
+| `INGESTION_MAX_STAGED_BYTES_PER_TENANT` | `1073741824` | Maximum staged bytes awaiting or actively processing per tenant |
 | `INGESTION_CLEANUP_INTERVAL` | `1h` | Frequency for clearing expired terminal staged bytes |
 
 All production overrides and capacity settings are declared in
@@ -211,8 +212,9 @@ rolls back the chunk transaction and cannot expose a partial document.
 Cache keys carry a tenant generation captured before retrieval, so a response already in flight cannot repopulate
 stale cache keys after an ingestion invalidation.
 
-Pending upload bytes remain staged for recovery. Bytes for terminal jobs are cleared after
-`semanticbase.ingestion.staged-bytes-retention` (24 hours by default); metadata and errors remain. Ingestion metrics are
+Pending upload bytes remain staged for recovery and are quota-limited per tenant. Staged bytes are
+cleared immediately on `COMPLETED` or terminal `FAILED`; the retention setting only handles cleanup of
+legacy terminal rows. Metadata and errors remain. Ingestion metrics are
 exported under `semanticbase.ingestion.jobs`, `semanticbase.ingestion.queue`,
 `semanticbase.ingestion.duration`, and `semanticbase.ingestion.attempts`.
 

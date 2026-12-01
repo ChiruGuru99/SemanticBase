@@ -153,52 +153,42 @@ public class RedisSemanticCache implements SemanticCache {
             return 0L;
         }
         try {
-            String generationValue = redis.opsForValue().get(CacheKeys.generationKey(tenantId));
-            long previousGeneration = generationValue == null ? 0L : Long.parseLong(generationValue);
-            Long nextGeneration = redis.opsForValue().increment(CacheKeys.generationKey(tenantId));
-            if (nextGeneration == null) {
-                throw new IllegalStateException("Redis generation increment returned no value");
-            }
-            long deleted = 0L;
-            ScanOptions options = ScanOptions.scanOptions()
-                    .match(CacheKeys.exactKeyPattern(tenantId, previousGeneration))
-                    .count(PURGE_BATCH_SIZE)
-                    .build();
-            try (var cursor = redis.scan(options)) {
-                List<String> batch = new ArrayList<>(PURGE_BATCH_SIZE);
-                while (cursor.hasNext()) {
-                    batch.add(cursor.next());
-                    if (batch.size() == PURGE_BATCH_SIZE) {
-                        deleted += delete(batch);
-                        batch.clear();
-                    }
-                }
-                if (!batch.isEmpty()) {
-                    deleted += delete(batch);
-                }
-            }
-            boolean semanticDeleted = Boolean.TRUE.equals(
-                    redis.delete(CacheKeys.semanticListKey(tenantId, previousGeneration)));
-            return deleted + (semanticDeleted ? 1L : 0L);
+            long deleted = scanAndDelete(
+                    CacheKeys.exactTenantPattern(tenantId));
+            deleted += scanAndDelete(
+                    CacheKeys.semanticTenantPattern(tenantId));
+            return deleted;
         } catch (Exception e) {
             meterRegistry.counter("semanticbase.cache.error", "op", "purge").increment();
             throw new IllegalStateException("Cache purge failed for tenant " + tenantId, e);
         }
     }
 
+    private long scanAndDelete(String pattern) {
+        long deleted = 0L;
+        ScanOptions options = ScanOptions.scanOptions()
+                    .match(pattern)
+                    .count(PURGE_BATCH_SIZE)
+                    .build();
+        try (var cursor = redis.scan(options)) {
+            List<String> batch = new ArrayList<>(PURGE_BATCH_SIZE);
+            while (cursor.hasNext()) {
+                batch.add(cursor.next());
+                if (batch.size() == PURGE_BATCH_SIZE) {
+                    deleted += delete(batch);
+                    batch.clear();
+                }
+            }
+            if (!batch.isEmpty()) {
+                deleted += delete(batch);
+            }
+        }
+        return deleted;
+    }
+
     @Override
     public long generation(String tenantId) {
-        if (!props.enabled()) {
-            return 0L;
-        }
-        try {
-            String value = redis.opsForValue().get(CacheKeys.generationKey(tenantId));
-            return value == null ? 0L : Long.parseLong(value);
-        } catch (Exception e) {
-            log.warn("Cache generation lookup failed for tenant {}; using generation zero", tenantId, e);
-            meterRegistry.counter("semanticbase.cache.error", "op", "generation").increment();
-            return 0L;
-        }
+        return 0L;
     }
 
     private long delete(List<String> keys) {

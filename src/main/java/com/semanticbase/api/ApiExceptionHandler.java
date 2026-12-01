@@ -3,6 +3,7 @@ package com.semanticbase.api;
 import com.semanticbase.protection.RateLimitExceededException;
 import com.semanticbase.protection.RateLimitUnavailableException;
 import com.semanticbase.provider.ProviderCallException;
+import com.semanticbase.ingestion.pipeline.StagedCapacityExceededException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import jakarta.validation.ConstraintViolationException;
@@ -54,6 +55,14 @@ public class ApiExceptionHandler {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
                 .body(error(HttpStatus.FORBIDDEN, "forbidden",
                         "The authenticated identity is not authorized for this request"));
+    }
+
+    @ExceptionHandler(StagedCapacityExceededException.class)
+    ResponseEntity<ApiError> stagedCapacity(StagedCapacityExceededException error) {
+        return ResponseEntity.status(HttpStatus.INSUFFICIENT_STORAGE)
+                .header("Retry-After", "60")
+                .body(error(HttpStatus.INSUFFICIENT_STORAGE, "ingestion_capacity_exhausted",
+                        "The tenant has reached its pending-ingestion storage limit; retry later"));
     }
 
     @ExceptionHandler(TaskRejectedException.class)

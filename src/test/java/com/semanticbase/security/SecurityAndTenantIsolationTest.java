@@ -2,6 +2,7 @@ package com.semanticbase.security;
 
 import com.semanticbase.cache.CachedAnswer;
 import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.cache.TenantCacheGenerationRepository;
 import com.semanticbase.cache.api.CacheController;
 import com.semanticbase.ingestion.api.IngestController;
 import com.semanticbase.ingestion.api.UploadPolicy;
@@ -85,6 +86,8 @@ class SecurityAndTenantIsolationTest {
     @MockitoBean
     private SemanticCache cache;
     @MockitoBean
+    private TenantCacheGenerationRepository cacheGenerations;
+    @MockitoBean
     private RetrievalService retrieval;
     @MockitoBean
     private RagPromptBuilder promptBuilder;
@@ -159,7 +162,7 @@ class SecurityAndTenantIsolationTest {
 
     @Test
     void chatIgnoresTenantInJsonAndUsesAuthenticatedTenant() throws Exception {
-        when(cache.generation("tenant-a")).thenReturn(0L);
+        when(cacheGenerations.current("tenant-a")).thenReturn(0L);
         when(cache.lookup("tenant-a", 0L, "question")).thenReturn(Optional.of(
                 new CachedAnswer("answer", List.of(), CachedAnswer.Tier.EXACT)));
 
@@ -188,6 +191,7 @@ class SecurityAndTenantIsolationTest {
                 .andExpect(jsonPath("$.deleted").value(3));
 
         verify(cache).purge("tenant-a");
+        verify(cacheGenerations).advance("tenant-a");
     }
 
     @Test

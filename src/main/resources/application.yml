@@ -110,6 +110,7 @@ semanticbase:
     retry-initial-delay: ${INGESTION_RETRY_INITIAL_DELAY:2s}
     retry-max-delay: ${INGESTION_RETRY_MAX_DELAY:5m}
     staged-bytes-retention: ${INGESTION_STAGED_BYTES_RETENTION:24h}
+    max-staged-bytes-per-tenant: ${INGESTION_MAX_STAGED_BYTES_PER_TENANT:1073741824}
     cleanup-interval: ${INGESTION_CLEANUP_INTERVAL:1h}
 
 server:

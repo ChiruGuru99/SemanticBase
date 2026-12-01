@@ -23,9 +23,11 @@ public class DocumentRepository {
             """;
 
     private final JdbcClient jdbc;
+    private final IngestionProperties ingestionProperties;
 
-    public DocumentRepository(JdbcClient jdbc) {
+    public DocumentRepository(JdbcClient jdbc, IngestionProperties ingestionProperties) {
         this.jdbc = jdbc;
+        this.ingestionProperties = ingestionProperties;
     }
 
     public Optional<Document> findByTenantAndChecksum(String tenantId, String checksum) {
@@ -46,6 +48,31 @@ public class DocumentRepository {
     @Transactional
     public Submission insertPending(String tenantId, String sourceName, String contentType,
                                     long byteSize, String checksum, byte[] bytes) {
+        jdbc.sql("SELECT pg_advisory_xact_lock(hashtextextended(:tenant, 0))")
+                .param("tenant", tenantId)
+                .query((rs, rowNum) -> 1)
+                .list();
+
+        Optional<Document> duplicate = findByTenantAndChecksum(tenantId, checksum);
+        if (duplicate.isPresent()) {
+            return new Submission(duplicate.orElseThrow(), true);
+        }
+
+        long stagedBytes = jdbc.sql("""
+                        SELECT COALESCE(SUM(octet_length(j.staged_bytes)), 0)
+                        FROM ingestion_jobs j
+                        JOIN documents d ON d.id = j.document_id
+                        WHERE d.tenant_id = :tenant
+                          AND j.staged_bytes IS NOT NULL
+                        """)
+                .param("tenant", tenantId)
+                .query(Long.class)
+                .single();
+        if (stagedBytes + byteSize > ingestionProperties.getMaxStagedBytesPerTenant()) {
+            throw new StagedCapacityExceededException(
+                    tenantId, ingestionProperties.getMaxStagedBytesPerTenant());
+        }
+
         UUID id = UUID.randomUUID();
         Instant now = Instant.now();
         Optional<Document> created = jdbc.sql("""

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.semanticbase.cache.CachedAnswer;
 import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.cache.TenantCacheGenerationRepository;
 import com.semanticbase.protection.InputValidator;
 import com.semanticbase.protection.RateLimiter;
 import com.semanticbase.provider.ProviderCallException;
@@ -46,6 +47,7 @@ public class ChatController {
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     private final SemanticCache cache;
+    private final TenantCacheGenerationRepository cacheGenerations;
     private final MeterRegistry meterRegistry;
     private final TenantResolver tenants;
     private final ProviderResilience providerResilience;
@@ -57,6 +59,7 @@ public class ChatController {
                           ChatClient.Builder chatClientBuilder,
                           ObjectMapper objectMapper,
                           SemanticCache cache,
+                          TenantCacheGenerationRepository cacheGenerations,
                           MeterRegistry meterRegistry,
                           TenantResolver tenants,
                           ProviderResilience providerResilience,
@@ -67,6 +70,7 @@ public class ChatController {
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.cache = cache;
+        this.cacheGenerations = cacheGenerations;
         this.meterRegistry = meterRegistry;
         this.tenants = tenants;
         this.providerResilience = providerResilience;
@@ -84,7 +88,7 @@ public class ChatController {
         Timer.Sample chatSample = Timer.start(meterRegistry);
 
         return Mono.fromCallable(() -> {
-                    long generation = cache.generation(tenant);
+                    long generation = cacheGenerations.current(tenant);
                     return new CacheRead(
                             generation, cache.lookup(tenant, generation, query));
                 })

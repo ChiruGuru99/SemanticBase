@@ -10,10 +10,11 @@ import com.semanticbase.ingestion.extract.TikaExtractor;
 import com.semanticbase.ingestion.pipeline.DocumentRepository;
 import com.semanticbase.ingestion.pipeline.IngestionService;
 import com.semanticbase.ingestion.pipeline.IngestionWorker;
+import com.semanticbase.ingestion.pipeline.IngestionChunkRepository;
+import com.semanticbase.ingestion.pipeline.StagedCapacityExceededException;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.context.annotation.Import;
@@ -45,7 +46,8 @@ import static org.mockito.Mockito.reset;
         "semanticbase.ingestion.jobs-per-poll=2",
         "semanticbase.ingestion.max-attempts=2",
         "semanticbase.ingestion.retry-initial-delay=500ms",
-        "semanticbase.ingestion.retry-max-delay=500ms"
+        "semanticbase.ingestion.retry-max-delay=500ms",
+        "semanticbase.ingestion.max-staged-bytes-per-tenant=700000"
 })
 class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
 
@@ -68,14 +70,14 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
     SpringAiChunker chunker;
 
     @SpyBean
-    VectorStore vectorStore;
+    IngestionChunkRepository chunkStore;
 
     @SpyBean
     SemanticCache cache;
 
     @AfterEach
     void resetSpies() {
-        reset(extractor, chunker, vectorStore, cache);
+        reset(extractor, chunker, chunkStore, cache);
         jdbc.sql("DELETE FROM documents").update();
     }
 
@@ -142,6 +144,21 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void pendingStagedBytesAreBoundedPerTenant() {
+        byte[] first = new byte[600_000];
+        byte[] second = new byte[600_000];
+        first[0] = 1;
+        second[0] = 2;
+
+        ingestion.submit(first, "application/octet-stream", "first.bin", "quota-tenant");
+
+        org.assertj.core.api.Assertions
+                .assertThatThrownBy(() -> ingestion.submit(
+                        second, "application/octet-stream", "second.bin", "quota-tenant"))
+                .isInstanceOf(StagedCapacityExceededException.class);
+    }
+
+    @Test
     void failedJobRetriesOnlyUntilTheConfiguredLimit() {
         byte[] bytes = "content that must exhaust retries".getBytes(StandardCharsets.UTF_8);
         doThrow(new IllegalStateException("forced extraction failure"))
@@ -171,7 +188,7 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .param("id", result.documentId())
                 .query(Boolean.class)
                 .single();
-        assertThat(staged).isTrue();
+        assertThat(staged).isFalse();
     }
 
     @Test
@@ -182,11 +199,12 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
         doReturn(chunks).when(chunker).chunk(anyString());
         AtomicInteger writes = new AtomicInteger();
         doAnswer(invocation -> {
-            if (writes.incrementAndGet() == 2) {
-                throw new IllegalStateException("forced second-batch failure");
+            Object result = invocation.callRealMethod();
+            if (writes.incrementAndGet() == 1) {
+                throw new IllegalStateException("forced replacement failure after write");
             }
-            return invocation.callRealMethod();
-        }).when(vectorStore).add(anyList());
+            return result;
+        }).when(chunkStore).replace(any(), anyList(), anyList());
 
         IngestionService.IngestResult result = ingestion.submit(
                 "atomic retry source".getBytes(StandardCharsets.UTF_8),
@@ -222,7 +240,7 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void cacheInvalidationFailureRollsBackChunksAndCompletion() {
+    void cacheInvalidationFailureDoesNotExposeStaleGenerationOrRollBackIngestion() {
         doThrow(new IllegalStateException("forced cache invalidation failure"))
                 .when(cache)
                 .purge("cache-failure-tenant");
@@ -240,11 +258,10 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                     worker.runOnce();
                     Document document = documents.findByTenantAndId(
                             "cache-failure-tenant", result.documentId()).orElseThrow();
-                    assertThat(document.status()).isEqualTo(IngestionStatus.FAILED);
+                    assertThat(document.status()).isEqualTo(IngestionStatus.COMPLETED);
                     assertThat(document.completedAt()).isNotNull();
-                    assertThat(document.lastError()).contains("forced cache invalidation failure");
                 });
-        assertThat(chunkCount(result.documentId())).isZero();
+        assertThat(chunkCount(result.documentId())).isGreaterThan(0L);
     }
 
     @Test

@@ -78,44 +78,46 @@ class RedisSemanticCacheTest {
 
     @Test
     void purgePatternDoesNotMatchTenantsSharingAPrefix() {
-        String pattern = CacheKeys.exactKeyPattern("t1");
-        String t10Key = CacheKeys.exactKey("t10", "q");
-        // Redis glob '*' == regex '.*' here; no other glob chars in these keys.
-        assertThat(t10Key.matches(pattern.replace("*", ".*"))).isFalse();
-        assertThat(CacheKeys.exactKey("t1", "q").matches(pattern.replace("*", ".*"))).isTrue();
+        String pattern = CacheKeys.exactTenantPattern("t1");
+        assertThat(CacheKeys.exactKey("t10", "q")).doesNotContain(
+                CacheKeys.exactTenantPattern("t1").replace(":*", ":"));
+        assertThat(CacheKeys.exactKey("t1:other", "q")).doesNotContain(
+                CacheKeys.exactTenantPattern("t1").replace(":*", ":"));
+        assertThat(pattern).doesNotContain("t1");
     }
 
     @Test
     void purgePatternEscapesRedisGlobCharacters() {
-        assertThat(CacheKeys.exactKeyPattern("tenant*1?[x]"))
-                .isEqualTo("sb:cache:exact:tenant\\*1\\?\\[x\\]:0:*");
+        assertThat(CacheKeys.exactTenantPattern("tenant*1?[x]"))
+                .matches("sb:cache:exact:[0-9a-f]{64}:\\*");
     }
 
     @Test
     void purgeScansKeysInsteadOfBlockingWithKeysCommand() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
-        ValueOperations<String, String> values = mock(ValueOperations.class);
-        Cursor<String> cursor = mock(Cursor.class);
-        AtomicInteger index = new AtomicInteger();
-        when(redis.scan(any(ScanOptions.class))).thenReturn(cursor);
-        when(redis.opsForValue()).thenReturn(values);
-        when(values.get(CacheKeys.generationKey("tenant"))).thenReturn("0");
-        when(values.increment(CacheKeys.generationKey("tenant"))).thenReturn(1L);
-        when(cursor.hasNext()).thenAnswer(invocation -> index.get() < 2);
-        when(cursor.next()).thenAnswer(invocation -> "key-" + index.getAndIncrement());
+        Cursor<String> exactCursor = mock(Cursor.class);
+        Cursor<String> semanticCursor = mock(Cursor.class);
+        AtomicInteger exactIndex = new AtomicInteger();
+        AtomicInteger semanticIndex = new AtomicInteger();
+        when(redis.scan(any(ScanOptions.class)))
+                .thenReturn(exactCursor, semanticCursor);
+        when(exactCursor.hasNext()).thenAnswer(invocation -> exactIndex.get() < 2);
+        when(exactCursor.next()).thenAnswer(invocation -> "exact-" + exactIndex.getAndIncrement());
+        when(semanticCursor.hasNext()).thenAnswer(invocation -> semanticIndex.get() < 1);
+        when(semanticCursor.next()).thenAnswer(invocation -> "semantic-" + semanticIndex.getAndIncrement());
         when(redis.delete(anyCollection())).thenReturn(2L);
-        when(redis.delete(CacheKeys.semanticListKey("tenant"))).thenReturn(true);
 
         CacheProperties props = new CacheProperties(
                 true, Duration.ofMinutes(1), new CacheProperties.Semantic(0.97d, 10));
         RedisSemanticCache cache = new RedisSemanticCache(
                 redis, mock(EmbeddingModel.class), new ObjectMapper(), props, new SimpleMeterRegistry());
 
-        assertThat(cache.purge("tenant")).isEqualTo(3L);
+        assertThat(cache.purge("tenant")).isEqualTo(4L);
         verify(redis, never()).keys(any(String.class));
         verify(redis).delete(org.mockito.ArgumentMatchers.<Collection<String>>argThat(
                 keys -> keys.size() == 2));
-        verify(cursor).close();
+        verify(exactCursor).close();
+        verify(semanticCursor).close();
     }
 
     private static org.assertj.core.data.Offset<Double> within(double v) {

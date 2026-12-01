@@ -3,6 +3,7 @@ package com.semanticbase.retrieval.api;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.semanticbase.api.ApiExceptionHandler;
 import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.cache.TenantCacheGenerationRepository;
 import com.semanticbase.config.ProtectionProperties;
 import com.semanticbase.protection.InputValidator;
 import com.semanticbase.protection.RateLimiter;
@@ -89,10 +90,13 @@ class ChatControllerIntegrationTest {
         when(builder.build()).thenReturn(mock(ChatClient.class));
         SimpleMeterRegistry metrics = new SimpleMeterRegistry();
         TenantResolver tenants = mock(TenantResolver.class);
+        TenantCacheGenerationRepository cacheGenerations =
+                mock(TenantCacheGenerationRepository.class);
         when(tenants.currentTenant()).thenReturn("tenant");
         when(tenants.currentUser()).thenReturn("user");
         ChatController controller = new ChatController(
-                retrieval, mock(RagPromptBuilder.class), builder, new ObjectMapper(), cache, metrics,
+                retrieval, mock(RagPromptBuilder.class), builder, new ObjectMapper(), cache,
+                cacheGenerations, metrics,
                 tenants,
                 new ProviderResilience(properties, metrics),
                 new RateLimiter(properties, metrics), new InputValidator(properties));

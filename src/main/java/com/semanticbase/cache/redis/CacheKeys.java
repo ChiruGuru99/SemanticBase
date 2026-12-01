@@ -24,7 +24,8 @@ final class CacheKeys {
     }
 
     static String exactKey(String tenantId, long generation, String query) {
-        return PREFIX + ":exact:" + tenantId + ":" + generation + ":" + sha256(normalize(query));
+        return PREFIX + ":exact:" + tenantKey(tenantId)
+                + ":" + generation + ":" + sha256(normalize(query));
     }
 
     static String semanticListKey(String tenantId) {
@@ -32,32 +33,23 @@ final class CacheKeys {
     }
 
     static String semanticListKey(String tenantId, long generation) {
-        return PREFIX + ":semantic:" + tenantId + ":" + generation;
-    }
-
-    static String exactKeyPattern(String tenantId) {
-        return exactKeyPattern(tenantId, 0L);
+        return PREFIX + ":semantic:" + tenantKey(tenantId) + ":" + generation;
     }
 
     static String exactKeyPattern(String tenantId, long generation) {
-        return PREFIX + ":exact:" + escapeGlob(tenantId) + ":" + generation + ":*";
+        return PREFIX + ":exact:" + tenantKey(tenantId) + ":" + generation + ":*";
     }
 
-    static String generationKey(String tenantId) {
-        return PREFIX + ":generation:" + tenantId;
+    static String exactTenantPattern(String tenantId) {
+        return PREFIX + ":exact:" + tenantKey(tenantId) + ":*";
     }
 
-    private static String escapeGlob(String value) {
-        if (value == null) return "";
-        StringBuilder escaped = new StringBuilder(value.length());
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') {
-                escaped.append('\\');
-            }
-            escaped.append(c);
-        }
-        return escaped.toString();
+    static String semanticTenantPattern(String tenantId) {
+        return PREFIX + ":semantic:" + tenantKey(tenantId) + ":*";
+    }
+
+    private static String tenantKey(String tenantId) {
+        return sha256(tenantId == null ? "" : tenantId);
     }
 
     private static String sha256(String input) {

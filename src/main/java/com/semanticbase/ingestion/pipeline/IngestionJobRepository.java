@@ -121,6 +121,7 @@ public class IngestionJobRepository {
         int updated = jdbc.sql("""
                         UPDATE ingestion_jobs
                         SET state = 'COMPLETED',
+                            staged_bytes = NULL,
                             lease_owner = NULL,
                             lease_expires_at = NULL,
                             next_attempt_at = :now,
@@ -163,6 +164,7 @@ public class IngestionJobRepository {
         int updated = jdbc.sql("""
                         UPDATE ingestion_jobs
                         SET state = :state,
+                            staged_bytes = CASE WHEN :terminal THEN NULL ELSE staged_bytes END,
                             lease_owner = NULL,
                             lease_expires_at = NULL,
                             next_attempt_at = :nextAttempt,
@@ -213,6 +215,7 @@ public class IngestionJobRepository {
                         WITH exhausted AS (
                             UPDATE ingestion_jobs
                             SET state = 'FAILED',
+                                staged_bytes = NULL,
                                 lease_owner = NULL,
                                 lease_expires_at = NULL,
                                 next_attempt_at = now(),
@@ -303,6 +306,7 @@ public class IngestionJobRepository {
         jdbc.sql("""
                         UPDATE ingestion_jobs
                         SET state = 'FAILED',
+                            staged_bytes = NULL,
                             lease_owner = NULL,
                             lease_expires_at = NULL,
                             next_attempt_at = :now,
