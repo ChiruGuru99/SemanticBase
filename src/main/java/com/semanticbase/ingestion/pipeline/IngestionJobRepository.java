@@ -164,12 +164,14 @@ public class IngestionJobRepository {
         int updated = jdbc.sql("""
                         UPDATE ingestion_jobs
                         SET state = :state,
-                            staged_bytes = CASE WHEN :terminal THEN NULL ELSE staged_bytes END,
+                            staged_bytes = CASE WHEN CAST(:terminal AS boolean)
+                                                THEN NULL ELSE staged_bytes END,
                             lease_owner = NULL,
                             lease_expires_at = NULL,
                             next_attempt_at = :nextAttempt,
                             last_error = :error,
-                            completed_at = CASE WHEN :terminal THEN :now ELSE NULL END,
+                            completed_at = CASE WHEN CAST(:terminal AS boolean)
+                                                THEN CAST(:now AS timestamptz) ELSE NULL END,
                             updated_at = :now
                         WHERE document_id = :documentId
                           AND state = 'PROCESSING'
@@ -192,9 +194,12 @@ public class IngestionJobRepository {
                         UPDATE documents
                         SET status = :state,
                             last_error = :error,
-                            next_attempt_at = CASE WHEN :terminal THEN NULL ELSE :nextAttempt END,
+                            next_attempt_at = CASE WHEN CAST(:terminal AS boolean)
+                                                  THEN NULL
+                                                  ELSE CAST(:nextAttempt AS timestamptz) END,
                             attempt_count = :attempt,
-                            completed_at = CASE WHEN :terminal THEN :now ELSE NULL END,
+                            completed_at = CASE WHEN CAST(:terminal AS boolean)
+                                                THEN CAST(:now AS timestamptz) ELSE NULL END,
                             updated_at = :now
                         WHERE id = :documentId
                         """)
