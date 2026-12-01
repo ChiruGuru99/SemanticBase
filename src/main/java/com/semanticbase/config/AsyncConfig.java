@@ -6,16 +6,20 @@ import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import java.util.concurrent.ThreadPoolExecutor;
+
 @Configuration
 @EnableAsync
 public class AsyncConfig {
 
     @Bean(name = "ingestionExecutor")
-    public TaskExecutor ingestionExecutor() {
+    public TaskExecutor ingestionExecutor(ProtectionProperties properties) {
+        ProtectionProperties.Async config = properties.getAsync();
         ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
-        executor.setCorePoolSize(2);
-        executor.setMaxPoolSize(4);
-        executor.setQueueCapacity(100);
+        executor.setCorePoolSize(config.getIngestionCoreThreads());
+        executor.setMaxPoolSize(config.getIngestionMaxThreads());
+        executor.setQueueCapacity(config.getIngestionQueueCapacity());
+        executor.setRejectedExecutionHandler(new ThreadPoolExecutor.AbortPolicy());
         executor.setThreadNamePrefix("ingest-");
         executor.setWaitForTasksToCompleteOnShutdown(true);
         executor.setAwaitTerminationSeconds(60);

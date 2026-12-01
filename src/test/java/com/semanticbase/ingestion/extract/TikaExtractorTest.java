@@ -1,5 +1,6 @@
 package com.semanticbase.ingestion.extract;
 
+import com.semanticbase.config.ProtectionProperties;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -7,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class TikaExtractorTest {
 
@@ -35,5 +37,17 @@ class TikaExtractorTest {
         } finally {
             Files.deleteIfExists(file);
         }
+    }
+
+    @Test
+    void rejectsTextThatExceedsConfiguredExtractionLimit() {
+        ProtectionProperties properties = new ProtectionProperties();
+        properties.getTika().setMaxExtractedChars(20);
+
+        assertThatThrownBy(() -> new TikaExtractor(properties)
+                .extract("a".repeat(100).getBytes(StandardCharsets.UTF_8),
+                        "text/plain", "too-large.txt"))
+                .isInstanceOf(TikaExtractionException.class)
+                .hasMessageContaining("safely extract");
     }
 }

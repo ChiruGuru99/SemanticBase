@@ -46,6 +46,33 @@ spring:
           model: nomic-embed-text
 
 semanticbase:
+  # Conservative abuse/provider defaults can be tightened per deployment through config server.
+  # Architectural safe limits also exist in application.yml so a config omission cannot disable them.
+  protection:
+    rate-limit:
+      enabled: true
+      tenant-chat-requests-per-minute: 60
+      user-chat-requests-per-minute: 20
+      tenant-ingest-requests-per-minute: 20
+      user-ingest-requests-per-minute: 5
+    upload:
+      max-bytes: 26214400
+      max-archive-expanded-bytes: 104857600
+      max-archive-entries: 10000
+      max-archive-entry-ratio: 100
+    provider:
+      chat:
+        timeout: 30s
+        max-concurrent: 8
+        max-attempts: 2
+        circuit-failure-threshold: 5
+        circuit-open: 30s
+      embedding:
+        timeout: 20s
+        max-concurrent: 4
+        max-attempts: 2
+        circuit-failure-threshold: 5
+        circuit-open: 30s
   cache:
     enabled: true
     ttl: 24h

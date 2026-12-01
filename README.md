@@ -23,9 +23,33 @@ Documents are ingested and stored on your own infrastructure. Embeddings and ans
 - RAG chat with citations, streaming via SSE
 - Two-tier answer cache (exact-match SHA + semantic cosine, tenant-scoped)
 - Minimal browser UI at `/`
-- Observability: Prometheus metrics
+- Abuse controls and provider failure isolation (request/upload limits, rate limits, timeouts, bounded
+  concurrency, retry, and circuit breakers)
+- Observability: Prometheus metrics for rate limits, uploads, Tika extraction, provider calls, retries,
+  timeouts, concurrency, circuit state, and chat failures
 
 Out of scope for v1: MCP tool integration, cross-encoder reranker (kept as a no-op interface), OCR.
+
+## Launch protection defaults
+
+Safe defaults are in `application.yml` and may be overridden through the config server:
+
+- chat bodies: 16 KiB; queries: 8,000 characters
+- multipart uploads: 25 MiB, with a 26 MiB request envelope
+- upload extension, declared MIME type, and Tika-detected MIME type must agree; archives and other
+  undeclared formats are rejected
+- Tika: 1,000,000 extracted characters, 30 second wall timeout, bounded package/XML depth, rejected
+  embedded documents, and a 100:1 maximum compression ratio; Office/OpenDocument ZIP containers are
+  additionally capped at 100 MiB expanded and 10,000 entries
+- tenant/user rate limits are fixed-window, per-minute limits for chat and ingestion
+- chat/embedding provider calls have independent timeouts, concurrency caps, limited retries and
+  circuit breakers; embedding writes are not retried after a possible partial side effect
+- ingestion execution uses a bounded pool and queue
+
+Clients receive explicit `400`/`413`/`415`, `429` with `Retry-After`, and `503`/`504` responses.
+Streaming failures after an SSE response starts are delivered as a terminal `error` event rather than
+a false `done` event. The default rate limiter is process-local; use an authenticated, shared limiter
+in front of a multi-instance production deployment.
 
 ## Prerequisites
 

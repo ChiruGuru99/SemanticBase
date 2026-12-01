@@ -7,6 +7,7 @@ import com.semanticbase.ingestion.domain.IngestionStatus;
 import com.semanticbase.ingestion.extract.ExtractedDocument;
 import com.semanticbase.ingestion.extract.TikaExtractor;
 import com.semanticbase.ingestion.pii.PiiRedactor;
+import com.semanticbase.provider.ProviderResilience;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -38,6 +39,7 @@ public class IngestionService {
     private final VectorStore vectorStore;
     private final DocumentRepository documents;
     private final SemanticCache cache;
+    private final ProviderResilience providers;
     // Calls through the proxy so @Async applies; a plain this.processAsync() runs on the request thread.
     private final IngestionService self;
 
@@ -47,6 +49,7 @@ public class IngestionService {
                             VectorStore vectorStore,
                             DocumentRepository documents,
                             SemanticCache cache,
+                            ProviderResilience providers,
                             @Lazy IngestionService self) {
         this.extractor = extractor;
         this.redactor = redactor;
@@ -54,6 +57,7 @@ public class IngestionService {
         this.vectorStore = vectorStore;
         this.documents = documents;
         this.cache = cache;
+        this.providers = providers;
         this.self = self;
     }
 
@@ -68,7 +72,12 @@ public class IngestionService {
                 .orElseGet(() -> {
                     Document created = documents.insertPending(tenantId, sourceName, contentType,
                             bytes.length, checksum);
-                    self.processAsync(created.id(), bytes, contentType, sourceName, tenantId);
+                    try {
+                        self.processAsync(created.id(), bytes, contentType, sourceName, tenantId);
+                    } catch (RuntimeException e) {
+                        documents.updateStatus(created.id(), IngestionStatus.FAILED);
+                        throw e;
+                    }
                     return new IngestResult(created.id(), IngestionStatus.PENDING, false);
                 });
     }
@@ -130,7 +139,7 @@ public class IngestionService {
 
         if (chunks.isEmpty()) {
             log.warn("Document {} produced no chunks (empty or unreadable content)", documentId);
-            documents.updateStatus(documentId, IngestionStatus.COMPLETED);
+            documents.updateStatus(documentId, IngestionStatus.FAILED);
             return;
         }
 
@@ -154,7 +163,10 @@ public class IngestionService {
                 );
                 batch.add(new org.springframework.ai.document.Document(chunks.get(i), metadata));
             }
-            vectorStore.add(batch);
+            providers.embeddingWrite("embedding.ingest", () -> {
+                vectorStore.add(batch);
+                return null;
+            });
         }
     }
 

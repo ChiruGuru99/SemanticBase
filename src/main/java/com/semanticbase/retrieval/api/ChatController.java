@@ -10,23 +10,32 @@ import com.semanticbase.retrieval.api.dto.ChatRequest;
 import com.semanticbase.retrieval.api.dto.Citation;
 import com.semanticbase.retrieval.prompt.RagPromptBuilder;
 import com.semanticbase.retrieval.prompt.RagPromptBuilder.Prompt;
+import com.semanticbase.protection.InputValidator;
+import com.semanticbase.protection.RateLimiter;
+import com.semanticbase.provider.ProviderResilience;
+import com.semanticbase.provider.ProviderCallException;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.ConnectableFlux;
 import reactor.core.publisher.Mono;
+import reactor.core.Disposable;
 import reactor.core.scheduler.Schedulers;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api")
@@ -40,92 +49,142 @@ public class ChatController {
     private final ObjectMapper objectMapper;
     private final SemanticCache cache;
     private final MeterRegistry meterRegistry;
+    private final ProviderResilience providerResilience;
+    private final RateLimiter rateLimiter;
+    private final InputValidator inputValidator;
 
     public ChatController(RetrievalService retrieval,
                           RagPromptBuilder promptBuilder,
                           ChatClient.Builder chatClientBuilder,
                           ObjectMapper objectMapper,
                           SemanticCache cache,
-                          MeterRegistry meterRegistry) {
+                          MeterRegistry meterRegistry,
+                          ProviderResilience providerResilience,
+                          RateLimiter rateLimiter,
+                          InputValidator inputValidator) {
         this.retrieval = retrieval;
         this.promptBuilder = promptBuilder;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.cache = cache;
         this.meterRegistry = meterRegistry;
+        this.providerResilience = providerResilience;
+        this.rateLimiter = rateLimiter;
+        this.inputValidator = inputValidator;
     }
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public Flux<ServerSentEvent<String>> chat(@Valid @RequestBody ChatRequest request) {
-        String tenant = request.tenantId() == null ? DEFAULT_TENANT : request.tenantId();
+    public Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> chat(
+            @Valid @RequestBody ChatRequest request,
+            HttpServletRequest servletRequest) {
+        String tenant = inputValidator.tenant(
+                request.tenantId() == null ? DEFAULT_TENANT : request.tenantId());
+        String query = inputValidator.query(request.query());
+        String user = inputValidator.user(userIdentity(servletRequest));
+        rateLimiter.checkChat(tenant, user);
         Timer.Sample chatSample = Timer.start(meterRegistry);
 
-        return Mono.fromCallable(() -> cache.lookup(tenant, request.query()))
+        Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> response =
+                Mono.fromCallable(() -> cache.lookup(tenant, query))
                 .subscribeOn(Schedulers.boundedElastic())
-                .flatMapMany(cached -> streamResponse(cached, request.query(), tenant, chatSample))
-                .doOnError(err -> chatSample.stop(
-                        meterRegistry.timer("semanticbase.chat.duration", "outcome", "error")));
+                .flatMap(cached -> streamResponse(cached, query, tenant, chatSample));
+        return response.doOnError(err -> chatSample.stop(
+                meterRegistry.timer("semanticbase.chat.duration", "outcome", "error")));
     }
 
-    private Flux<ServerSentEvent<String>> streamResponse(Optional<CachedAnswer> cached,
-                                                           String query,
-                                                           String tenant,
-                                                           Timer.Sample chatSample) {
+    private Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> streamResponse(
+            Optional<CachedAnswer> cached, String query, String tenant, Timer.Sample chatSample) {
         if (cached.isPresent()) {
             CachedAnswer ans = cached.get();
             chatSample.stop(meterRegistry.timer("semanticbase.chat.duration", "outcome", "cache_hit"));
-            return Flux.just(
+            Flux<ServerSentEvent<String>> events = Flux.just(
                     sse("citations", toJson(ans.citations() == null ? List.of() : ans.citations())),
                     sse("delta", ans.answer()),
                     sse("done", "")
             );
+            return Mono.just(ResponseEntity.ok()
+                    .contentType(MediaType.TEXT_EVENT_STREAM)
+                    .body(events));
         }
 
         return retrieval.retrieveAsync(query, tenant)
-                .flatMapMany(chunks -> {
+                .flatMap(chunks -> {
                     meterRegistry.summary("semanticbase.retrieval.results").record(chunks.size());
                     if (chunks.isEmpty()) {
                         chatSample.stop(meterRegistry.timer(
                                 "semanticbase.chat.duration", "outcome", "no_context"));
-                        return Flux.just(
+                        Flux<ServerSentEvent<String>> events = Flux.just(
                                 sse("citations", "[]"),
                                 sse("delta", "I don't know based on the available documents."),
                                 sse("done", "")
                         );
+                        return Mono.just(ResponseEntity.ok()
+                                .contentType(MediaType.TEXT_EVENT_STREAM)
+                                .body(events));
                     }
                     return streamLiveAnswer(query, tenant, chunks, chatSample);
                 });
     }
 
-    private Flux<ServerSentEvent<String>> streamLiveAnswer(String query,
-                                                            String tenant,
-                                                            List<RetrievedChunk> chunks,
-                                                            Timer.Sample chatSample) {
+    private Mono<ResponseEntity<Flux<ServerSentEvent<String>>>> streamLiveAnswer(
+            String query, String tenant, List<RetrievedChunk> chunks, Timer.Sample chatSample) {
         List<Citation> citations = renderCitations(chunks);
         Prompt prompt = promptBuilder.build(query, chunks);
         StringBuilder fullAnswer = new StringBuilder();
 
         Flux<ServerSentEvent<String>> citationEvent =
                 Flux.just(sse("citations", toJson(citations)));
-        Flux<ServerSentEvent<String>> tokens = chatClient.prompt()
-                .system(prompt.system())
-                .user(prompt.user())
-                .stream()
-                .content()
+        ConnectableFlux<String> providerStream = providerResilience.chat("chat.completion", () ->
+                        chatClient.prompt()
+                                .system(prompt.system())
+                                .user(prompt.user())
+                                .stream()
+                                .content())
                 .doOnNext(t -> { if (t != null) fullAnswer.append(t); })
+                .replay();
+        Disposable connection = providerStream.connect();
+
+        return providerStream.next()
+                .switchIfEmpty(Mono.error(new ProviderCallException(
+                        "chat", "chat.completion", false)))
+                .map(first -> ResponseEntity.ok()
+                        .contentType(MediaType.TEXT_EVENT_STREAM)
+                        .body(toResponseEvents(providerStream, first, citationEvent,
+                                fullAnswer, query, tenant, citations, chatSample)))
+                .doOnError(ignored -> connection.dispose());
+    }
+
+    private Flux<ServerSentEvent<String>> toResponseEvents(
+            Flux<String> providerStream, String first, Flux<ServerSentEvent<String>> citationEvent,
+            StringBuilder fullAnswer, String query, String tenant, List<Citation> citations,
+            Timer.Sample chatSample) {
+        Flux<ServerSentEvent<String>> tokens = Flux.concat(
+                        Mono.just(first), providerStream.skip(1))
                 .map(t -> sse("delta", t));
-        Mono<ServerSentEvent<String>> doneEvent = Mono.fromRunnable(() -> {
+        Mono<ServerSentEvent<String>> doneEvent = Mono.fromSupplier(() -> {
                     String answer = fullAnswer.toString();
-                    if (!answer.isBlank()) {
-                        cache.store(tenant, query, answer, citations);
+                    if (answer.isBlank()) {
+                        throw new IllegalStateException("Chat provider returned an empty answer");
                     }
+                    cache.store(tenant, query, answer, citations);
                     chatSample.stop(meterRegistry.timer(
                             "semanticbase.chat.duration", "outcome", "live"));
+                    return sse("done", "");
                 })
                 .subscribeOn(Schedulers.boundedElastic())
-                .thenReturn(sse("done", ""));
+                .onErrorMap(Exception.class, error -> new IllegalStateException(
+                        "Could not finalize chat response", error));
 
-        return Flux.concat(citationEvent, tokens, doneEvent);
+        return Flux.concat(citationEvent, tokens, doneEvent)
+                .onErrorResume(error -> {
+                    meterRegistry.counter("semanticbase.chat.failures",
+                            "type", error.getClass().getSimpleName()).increment();
+                    chatSample.stop(meterRegistry.timer(
+                            "semanticbase.chat.duration", "outcome", "provider_error"));
+                    return Flux.just(sse("error", toJson(Map.of(
+                            "code", "provider_unavailable",
+                            "message", "Answer generation is temporarily unavailable; retry later"))));
+                });
     }
 
     private List<Citation> renderCitations(List<RetrievedChunk> chunks) {
@@ -144,7 +203,12 @@ public class ChatController {
         try {
             return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException e) {
-            return "[]";
+            throw new IllegalStateException("Could not serialize chat response", e);
         }
+    }
+
+    private static String userIdentity(HttpServletRequest request) {
+        String supplied = request.getHeader("X-User-Id");
+        return supplied == null || supplied.isBlank() ? request.getRemoteAddr() : supplied;
     }
 }

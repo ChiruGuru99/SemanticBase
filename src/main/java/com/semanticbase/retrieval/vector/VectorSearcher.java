@@ -1,5 +1,6 @@
 package com.semanticbase.retrieval.vector;
 
+import com.semanticbase.provider.ProviderResilience;
 import com.semanticbase.retrieval.RetrievedChunk;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -14,9 +15,11 @@ import java.util.UUID;
 public class VectorSearcher {
 
     private final VectorStore vectorStore;
+    private final ProviderResilience providers;
 
-    public VectorSearcher(VectorStore vectorStore) {
+    public VectorSearcher(VectorStore vectorStore, ProviderResilience providers) {
         this.vectorStore = vectorStore;
+        this.providers = providers;
     }
 
     public List<RetrievedChunk> search(String query, String tenantId, int topK) {
@@ -26,7 +29,8 @@ public class VectorSearcher {
                 .topK(topK)
                 .filterExpression(filter)
                 .build();
-        List<Document> results = vectorStore.similaritySearch(request);
+        List<Document> results = providers.embedding(
+                "embedding.search", () -> vectorStore.similaritySearch(request));
         if (results == null) return List.of();
         return results.stream().map(this::toChunk).toList();
     }

@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.semanticbase.cache.CacheProperties;
 import com.semanticbase.cache.CachedAnswer;
 import com.semanticbase.cache.SemanticCache;
+import com.semanticbase.config.ProtectionProperties;
+import com.semanticbase.provider.ProviderResilience;
 import com.semanticbase.retrieval.api.dto.Citation;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -13,6 +15,7 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,17 +33,30 @@ public class RedisSemanticCache implements SemanticCache {
     private final ObjectMapper objectMapper;
     private final CacheProperties props;
     private final MeterRegistry meterRegistry;
+    private final ProviderResilience providers;
 
     public RedisSemanticCache(StringRedisTemplate redis,
                               EmbeddingModel embeddingModel,
                               ObjectMapper objectMapper,
                               CacheProperties props,
                               MeterRegistry meterRegistry) {
+        this(redis, embeddingModel, objectMapper, props, meterRegistry,
+                new ProviderResilience(new ProtectionProperties(), meterRegistry));
+    }
+
+    @Autowired
+    public RedisSemanticCache(StringRedisTemplate redis,
+                              EmbeddingModel embeddingModel,
+                              ObjectMapper objectMapper,
+                              CacheProperties props,
+                              MeterRegistry meterRegistry,
+                              ProviderResilience providers) {
         this.redis = redis;
         this.embeddingModel = embeddingModel;
         this.objectMapper = objectMapper;
         this.props = props;
         this.meterRegistry = meterRegistry;
+        this.providers = providers;
     }
 
     @Override
@@ -57,7 +73,8 @@ public class RedisSemanticCache implements SemanticCache {
                 return Optional.of(new CachedAnswer(rec.answer(), rec.citations(), CachedAnswer.Tier.EXACT));
             }
 
-            float[] qEmb = embeddingModel.embed(query);
+            float[] qEmb = providers.embedding("embedding.cache_lookup",
+                    () -> embeddingModel.embed(query));
             String listKey = CacheKeys.semanticListKey(tenantId);
             List<String> entries = redis.opsForList().range(listKey, 0, -1);
             if (entries == null || entries.isEmpty()) {
@@ -98,7 +115,8 @@ public class RedisSemanticCache implements SemanticCache {
             return;
         }
         try {
-            float[] qEmb = embeddingModel.embed(query);
+            float[] qEmb = providers.embedding("embedding.cache_store",
+                    () -> embeddingModel.embed(query));
             CachedRecord record = new CachedRecord(query, answer, citations, qEmb, Instant.now());
             String json = objectMapper.writeValueAsString(record);
 
