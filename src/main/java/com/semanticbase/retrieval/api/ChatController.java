@@ -60,19 +60,23 @@ public class ChatController {
         String tenant = request.tenantId() == null ? DEFAULT_TENANT : request.tenantId();
         Timer.Sample chatSample = Timer.start(meterRegistry);
 
-        return Mono.fromCallable(() -> cache.lookup(tenant, request.query()))
+        return Mono.fromCallable(() -> {
+                    long generation = cache.generation(tenant);
+                    return new CacheRead(generation, cache.lookup(
+                            tenant, generation, request.query()));
+                })
                 .subscribeOn(Schedulers.boundedElastic())
                 .flatMapMany(cached -> streamResponse(cached, request.query(), tenant, chatSample))
                 .doOnError(err -> chatSample.stop(
                         meterRegistry.timer("semanticbase.chat.duration", "outcome", "error")));
     }
 
-    private Flux<ServerSentEvent<String>> streamResponse(Optional<CachedAnswer> cached,
+    private Flux<ServerSentEvent<String>> streamResponse(CacheRead cached,
                                                            String query,
                                                            String tenant,
                                                            Timer.Sample chatSample) {
-        if (cached.isPresent()) {
-            CachedAnswer ans = cached.get();
+        if (cached.answer().isPresent()) {
+            CachedAnswer ans = cached.answer().orElseThrow();
             chatSample.stop(meterRegistry.timer("semanticbase.chat.duration", "outcome", "cache_hit"));
             return Flux.just(
                     sse("citations", toJson(ans.citations() == null ? List.of() : ans.citations())),
@@ -93,12 +97,13 @@ public class ChatController {
                                 sse("done", "")
                         );
                     }
-                    return streamLiveAnswer(query, tenant, chunks, chatSample);
+                    return streamLiveAnswer(query, tenant, cached.generation(), chunks, chatSample);
                 });
     }
 
     private Flux<ServerSentEvent<String>> streamLiveAnswer(String query,
                                                             String tenant,
+                                                            long cacheGeneration,
                                                             List<RetrievedChunk> chunks,
                                                             Timer.Sample chatSample) {
         List<Citation> citations = renderCitations(chunks);
@@ -117,7 +122,7 @@ public class ChatController {
         Mono<ServerSentEvent<String>> doneEvent = Mono.fromRunnable(() -> {
                     String answer = fullAnswer.toString();
                     if (!answer.isBlank()) {
-                        cache.store(tenant, query, answer, citations);
+                        cache.store(tenant, cacheGeneration, query, answer, citations);
                     }
                     chatSample.stop(meterRegistry.timer(
                             "semanticbase.chat.duration", "outcome", "live"));
@@ -139,6 +144,8 @@ public class ChatController {
     private static ServerSentEvent<String> sse(String event, String data) {
         return ServerSentEvent.<String>builder(data).event(event).build();
     }
+
+    private record CacheRead(long generation, Optional<CachedAnswer> answer) {}
 
     private String toJson(Object value) {
         try {

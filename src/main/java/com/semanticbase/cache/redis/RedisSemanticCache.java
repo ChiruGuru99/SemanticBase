@@ -45,12 +45,17 @@ public class RedisSemanticCache implements SemanticCache {
 
     @Override
     public Optional<CachedAnswer> lookup(String tenantId, String query) {
+        return lookup(tenantId, generation(tenantId), query);
+    }
+
+    @Override
+    public Optional<CachedAnswer> lookup(String tenantId, long generation, String query) {
         if (!props.enabled() || query == null || query.isBlank()) {
             return Optional.empty();
         }
 
         try {
-            String exact = redis.opsForValue().get(CacheKeys.exactKey(tenantId, query));
+            String exact = redis.opsForValue().get(CacheKeys.exactKey(tenantId, generation, query));
             if (exact != null) {
                 CachedRecord rec = objectMapper.readValue(exact, CachedRecord.class);
                 meterRegistry.counter("semanticbase.cache.hit", "tier", "exact").increment();
@@ -58,7 +63,7 @@ public class RedisSemanticCache implements SemanticCache {
             }
 
             float[] qEmb = embeddingModel.embed(query);
-            String listKey = CacheKeys.semanticListKey(tenantId);
+            String listKey = CacheKeys.semanticListKey(tenantId, generation);
             List<String> entries = redis.opsForList().range(listKey, 0, -1);
             if (entries == null || entries.isEmpty()) {
                 meterRegistry.counter("semanticbase.cache.miss").increment();
@@ -94,6 +99,12 @@ public class RedisSemanticCache implements SemanticCache {
 
     @Override
     public void store(String tenantId, String query, String answer, List<Citation> citations) {
+        store(tenantId, generation(tenantId), query, answer, citations);
+    }
+
+    @Override
+    public void store(String tenantId, long generation, String query,
+                      String answer, List<Citation> citations) {
         if (!props.enabled() || query == null || query.isBlank() || answer == null || answer.isBlank()) {
             return;
         }
@@ -102,9 +113,10 @@ public class RedisSemanticCache implements SemanticCache {
             CachedRecord record = new CachedRecord(query, answer, citations, qEmb, Instant.now());
             String json = objectMapper.writeValueAsString(record);
 
-            redis.opsForValue().set(CacheKeys.exactKey(tenantId, query), json, props.ttl());
+            redis.opsForValue().set(
+                    CacheKeys.exactKey(tenantId, generation, query), json, props.ttl());
 
-            String listKey = CacheKeys.semanticListKey(tenantId);
+            String listKey = CacheKeys.semanticListKey(tenantId, generation);
             redis.opsForList().leftPush(listKey, json);
             redis.opsForList().trim(listKey, 0, props.semantic().maxEntriesPerTenant() - 1);
             redis.expire(listKey, props.ttl());
@@ -119,10 +131,19 @@ public class RedisSemanticCache implements SemanticCache {
 
     @Override
     public long purge(String tenantId) {
+        if (!props.enabled()) {
+            return 0L;
+        }
         try {
+            String generationValue = redis.opsForValue().get(CacheKeys.generationKey(tenantId));
+            long previousGeneration = generationValue == null ? 0L : Long.parseLong(generationValue);
+            Long nextGeneration = redis.opsForValue().increment(CacheKeys.generationKey(tenantId));
+            if (nextGeneration == null) {
+                throw new IllegalStateException("Redis generation increment returned no value");
+            }
             long deleted = 0L;
             ScanOptions options = ScanOptions.scanOptions()
-                    .match(CacheKeys.exactKeyPattern(tenantId))
+                    .match(CacheKeys.exactKeyPattern(tenantId, previousGeneration))
                     .count(PURGE_BATCH_SIZE)
                     .build();
             try (var cursor = redis.scan(options)) {
@@ -139,11 +160,25 @@ public class RedisSemanticCache implements SemanticCache {
                 }
             }
             boolean semanticDeleted = Boolean.TRUE.equals(
-                    redis.delete(CacheKeys.semanticListKey(tenantId)));
+                    redis.delete(CacheKeys.semanticListKey(tenantId, previousGeneration)));
             return deleted + (semanticDeleted ? 1L : 0L);
         } catch (Exception e) {
-            log.warn("Cache purge failed for tenant {}", tenantId, e);
             meterRegistry.counter("semanticbase.cache.error", "op", "purge").increment();
+            throw new IllegalStateException("Cache purge failed for tenant " + tenantId, e);
+        }
+    }
+
+    @Override
+    public long generation(String tenantId) {
+        if (!props.enabled()) {
+            return 0L;
+        }
+        try {
+            String value = redis.opsForValue().get(CacheKeys.generationKey(tenantId));
+            return value == null ? 0L : Long.parseLong(value);
+        } catch (Exception e) {
+            log.warn("Cache generation lookup failed for tenant {}; using generation zero", tenantId, e);
+            meterRegistry.counter("semanticbase.cache.error", "op", "generation").increment();
             return 0L;
         }
     }

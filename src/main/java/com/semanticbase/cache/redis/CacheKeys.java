@@ -20,15 +20,31 @@ final class CacheKeys {
     }
 
     static String exactKey(String tenantId, String query) {
-        return PREFIX + ":exact:" + tenantId + ":" + sha256(normalize(query));
+        return exactKey(tenantId, 0L, query);
+    }
+
+    static String exactKey(String tenantId, long generation, String query) {
+        return PREFIX + ":exact:" + tenantId + ":" + generation + ":" + sha256(normalize(query));
     }
 
     static String semanticListKey(String tenantId) {
-        return PREFIX + ":semantic:" + tenantId;
+        return semanticListKey(tenantId, 0L);
+    }
+
+    static String semanticListKey(String tenantId, long generation) {
+        return PREFIX + ":semantic:" + tenantId + ":" + generation;
     }
 
     static String exactKeyPattern(String tenantId) {
-        return PREFIX + ":exact:" + escapeGlob(tenantId) + ":*";
+        return exactKeyPattern(tenantId, 0L);
+    }
+
+    static String exactKeyPattern(String tenantId, long generation) {
+        return PREFIX + ":exact:" + escapeGlob(tenantId) + ":" + generation + ":*";
+    }
+
+    static String generationKey(String tenantId) {
+        return PREFIX + ":generation:" + tenantId;
     }
 
     private static String escapeGlob(String value) {

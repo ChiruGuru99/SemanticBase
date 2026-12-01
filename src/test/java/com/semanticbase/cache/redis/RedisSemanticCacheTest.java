@@ -8,6 +8,7 @@ import org.springframework.ai.embedding.EmbeddingModel;
 import org.springframework.data.redis.core.Cursor;
 import org.springframework.data.redis.core.ScanOptions;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.ValueOperations;
 
 import java.time.Duration;
 import java.util.Collection;
@@ -87,15 +88,19 @@ class RedisSemanticCacheTest {
     @Test
     void purgePatternEscapesRedisGlobCharacters() {
         assertThat(CacheKeys.exactKeyPattern("tenant*1?[x]"))
-                .isEqualTo("sb:cache:exact:tenant\\*1\\?\\[x\\]:*");
+                .isEqualTo("sb:cache:exact:tenant\\*1\\?\\[x\\]:0:*");
     }
 
     @Test
     void purgeScansKeysInsteadOfBlockingWithKeysCommand() {
         StringRedisTemplate redis = mock(StringRedisTemplate.class);
+        ValueOperations<String, String> values = mock(ValueOperations.class);
         Cursor<String> cursor = mock(Cursor.class);
         AtomicInteger index = new AtomicInteger();
         when(redis.scan(any(ScanOptions.class))).thenReturn(cursor);
+        when(redis.opsForValue()).thenReturn(values);
+        when(values.get(CacheKeys.generationKey("tenant"))).thenReturn("0");
+        when(values.increment(CacheKeys.generationKey("tenant"))).thenReturn(1L);
         when(cursor.hasNext()).thenAnswer(invocation -> index.get() < 2);
         when(cursor.next()).thenAnswer(invocation -> "key-" + index.getAndIncrement());
         when(redis.delete(anyCollection())).thenReturn(2L);

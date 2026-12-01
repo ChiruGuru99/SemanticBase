@@ -19,6 +19,10 @@ spring:
       image: none
       moderation: none
 
+semanticbase:
+  cache:
+    enabled: false
+
 logging:
   level:
     org.testcontainers: INFO
