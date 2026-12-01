@@ -75,6 +75,13 @@ management:
       show-components: never
 
 semanticbase:
+  security:
+    enabled: true
+    tenant-claim: ${IDENTITY_TENANT_CLAIM:tenant_id}
+    audience: ${IDENTITY_AUDIENCE}
+    issuer-uri: ${IDENTITY_ISSUER_URI}
+    jwk-set-uri: ${IDENTITY_JWK_SET_URI:}
+    monitoring-authority: ${IDENTITY_MONITORING_AUTHORITY:SCOPE_monitoring.read}
   cache:
     enabled: ${CACHE_ENABLED:true}
     ttl: ${CACHE_TTL:24h}

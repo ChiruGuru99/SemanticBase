@@ -40,7 +40,8 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 """.repeat(8);
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
 
-        IngestionService.IngestResult result = ingestion.submit(bytes, "text/plain", "memo.txt");
+        IngestionService.IngestResult result = ingestion.submit(
+                bytes, "text/plain", "memo.txt", "tenant-a");
         assertThat(result.documentId()).isNotNull();
         assertThat(result.duplicate()).isFalse();
 
@@ -48,11 +49,11 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .atMost(Duration.ofSeconds(30))
                 .pollInterval(Duration.ofMillis(200))
                 .untilAsserted(() -> {
-                    Document d = documents.findById(result.documentId()).orElseThrow();
+                    Document d = documents.findByTenantAndId("tenant-a", result.documentId()).orElseThrow();
                     assertThat(d.status()).isIn(IngestionStatus.COMPLETED, IngestionStatus.FAILED);
                 });
 
-        Document persisted = documents.findById(result.documentId()).orElseThrow();
+        Document persisted = documents.findByTenantAndId("tenant-a", result.documentId()).orElseThrow();
         assertThat(persisted.status()).isEqualTo(IngestionStatus.COMPLETED);
 
         Long chunkCount = jdbc.sql("""
@@ -81,8 +82,10 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
     @Test
     void duplicateUploadReturnsExistingDocument() {
         byte[] bytes = "duplicate test content".getBytes(StandardCharsets.UTF_8);
-        IngestionService.IngestResult first = ingestion.submit(bytes, "text/plain", "dup.txt");
-        IngestionService.IngestResult second = ingestion.submit(bytes, "text/plain", "dup.txt");
+        IngestionService.IngestResult first = ingestion.submit(
+                bytes, "text/plain", "dup.txt", "tenant-a");
+        IngestionService.IngestResult second = ingestion.submit(
+                bytes, "text/plain", "dup.txt", "tenant-a");
 
         assertThat(first.documentId()).isEqualTo(second.documentId());
         assertThat(second.duplicate()).isTrue();
@@ -90,6 +93,19 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
 
     @Test
     void unknownDocumentNotFound() {
-        assertThat(documents.findById(UUID.randomUUID())).isEmpty();
+        assertThat(documents.findByTenantAndId("tenant-a", UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
+    void documentLookupAndChecksumAreTenantScoped() {
+        byte[] bytes = "tenant isolation content".getBytes(StandardCharsets.UTF_8);
+        IngestionService.IngestResult first = ingestion.submit(
+                bytes, "text/plain", "tenant.txt", "tenant-a");
+
+        assertThat(documents.findByTenantAndId("tenant-b", first.documentId())).isEmpty();
+
+        IngestionService.IngestResult second = ingestion.submit(
+                bytes, "text/plain", "tenant.txt", "tenant-b");
+        assertThat(second.documentId()).isNotEqualTo(first.documentId());
     }
 }

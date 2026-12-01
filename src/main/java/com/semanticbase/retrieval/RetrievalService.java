@@ -4,6 +4,7 @@ import com.semanticbase.retrieval.hybrid.RrfFusion;
 import com.semanticbase.retrieval.lexical.LexicalSearcher;
 import com.semanticbase.retrieval.rerank.CrossEncoderReranker;
 import com.semanticbase.retrieval.vector.VectorSearcher;
+import com.semanticbase.security.TenantId;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
@@ -15,7 +16,6 @@ public class RetrievalService {
 
     private static final int CANDIDATE_K = 20;
     private static final int FINAL_K = 6;
-    private static final String DEFAULT_TENANT = "default";
 
     private final VectorSearcher vector;
     private final LexicalSearcher lexical;
@@ -33,12 +33,12 @@ public class RetrievalService {
     }
 
     public List<RetrievedChunk> retrieve(String query, String tenantId) {
-        return retrieve(query, tenantId == null ? DEFAULT_TENANT : tenantId, FINAL_K);
+        return retrieve(query, tenantId, FINAL_K);
     }
 
     public List<RetrievedChunk> retrieve(String query, String tenantId, int topK) {
         if (query == null || query.isBlank()) return List.of();
-        String tenant = tenantId == null ? DEFAULT_TENANT : tenantId;
+        String tenant = TenantId.requireValid(tenantId);
 
         List<RetrievedChunk> vectorHits = vector.search(query, tenant, CANDIDATE_K);
         List<RetrievedChunk> lexicalHits = lexical.search(query, tenant, CANDIDATE_K);
@@ -51,7 +51,7 @@ public class RetrievalService {
 
     public Mono<List<RetrievedChunk>> retrieveAsync(String query, String tenantId, int topK) {
         if (query == null || query.isBlank()) return Mono.just(List.of());
-        String tenant = tenantId == null ? DEFAULT_TENANT : tenantId;
+        String tenant = TenantId.requireValid(tenantId);
 
         Mono<List<RetrievedChunk>> vectorSearch = Mono
                 .fromSupplier(() -> vector.search(query, tenant, CANDIDATE_K))

@@ -14,6 +14,8 @@ Required values:
 |---|---|
 | `SPRING_DATASOURCE_PASSWORD` | PostgreSQL password |
 | `REDIS_PASSWORD` | Redis password |
+| `IDENTITY_ISSUER_URI` / `IDENTITY_AUDIENCE` | OIDC issuer and exact API audience; issuer validation is enforced |
+| `IDENTITY_JWK_SET_URI` | Optional direct JWKS endpoint when discovery is unavailable |
 | `LLM_API_KEY` | Chat-provider API key |
 | `EMBEDDING_API_KEY` | Embedding-provider API key; still required as a non-empty value for keyless local Ollama |
 | `LLM_BASE_URL` / `LLM_MODEL` | Explicit chat-provider endpoint and model |

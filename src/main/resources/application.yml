@@ -52,6 +52,17 @@ server:
   port: ${SERVER_PORT:8080}
   shutdown: graceful
 
+semanticbase:
+  security:
+    # Secure by default. Only isolated test/eval profiles should explicitly disable this.
+    enabled: ${SEMANTICBASE_SECURITY_ENABLED:true}
+    tenant-claim: ${IDENTITY_TENANT_CLAIM:tenant_id}
+    audience: ${IDENTITY_AUDIENCE:}
+    issuer-uri: ${IDENTITY_ISSUER_URI:}
+    jwk-set-uri: ${IDENTITY_JWK_SET_URI:}
+    development-tenant: ${SEMANTICBASE_DEVELOPMENT_TENANT:test}
+    monitoring-authority: ${IDENTITY_MONITORING_AUTHORITY:SCOPE_monitoring.read}
+
 management:
   endpoints:
     web:
@@ -59,7 +70,7 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
-      show-details: when-authorized
+      show-details: never
   metrics:
     tags:
       application: ${spring.application.name}

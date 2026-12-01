@@ -10,6 +10,7 @@ import com.semanticbase.retrieval.api.dto.ChatRequest;
 import com.semanticbase.retrieval.api.dto.Citation;
 import com.semanticbase.retrieval.prompt.RagPromptBuilder;
 import com.semanticbase.retrieval.prompt.RagPromptBuilder.Prompt;
+import com.semanticbase.security.TenantResolver;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import jakarta.validation.Valid;
@@ -32,32 +33,33 @@ import java.util.Optional;
 @RequestMapping("/api")
 public class ChatController {
 
-    private static final String DEFAULT_TENANT = "default";
-
     private final RetrievalService retrieval;
     private final RagPromptBuilder promptBuilder;
     private final ChatClient chatClient;
     private final ObjectMapper objectMapper;
     private final SemanticCache cache;
     private final MeterRegistry meterRegistry;
+    private final TenantResolver tenants;
 
     public ChatController(RetrievalService retrieval,
                           RagPromptBuilder promptBuilder,
                           ChatClient.Builder chatClientBuilder,
                           ObjectMapper objectMapper,
                           SemanticCache cache,
-                          MeterRegistry meterRegistry) {
+                          MeterRegistry meterRegistry,
+                          TenantResolver tenants) {
         this.retrieval = retrieval;
         this.promptBuilder = promptBuilder;
         this.chatClient = chatClientBuilder.build();
         this.objectMapper = objectMapper;
         this.cache = cache;
         this.meterRegistry = meterRegistry;
+        this.tenants = tenants;
     }
 
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<String>> chat(@Valid @RequestBody ChatRequest request) {
-        String tenant = request.tenantId() == null ? DEFAULT_TENANT : request.tenantId();
+        String tenant = tenants.currentTenant();
         Timer.Sample chatSample = Timer.start(meterRegistry);
 
         return Mono.fromCallable(() -> cache.lookup(tenant, request.query()))

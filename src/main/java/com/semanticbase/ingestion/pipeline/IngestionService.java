@@ -7,6 +7,7 @@ import com.semanticbase.ingestion.domain.IngestionStatus;
 import com.semanticbase.ingestion.extract.ExtractedDocument;
 import com.semanticbase.ingestion.extract.TikaExtractor;
 import com.semanticbase.ingestion.pii.PiiRedactor;
+import com.semanticbase.security.TenantId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.vectorstore.VectorStore;
@@ -29,7 +30,6 @@ import java.util.UUID;
 public class IngestionService {
 
     private static final Logger log = LoggerFactory.getLogger(IngestionService.class);
-    private static final String DEFAULT_TENANT = "default";
     private static final int VECTOR_BATCH_SIZE = 100;
 
     private final TikaExtractor extractor;
@@ -57,35 +57,33 @@ public class IngestionService {
         this.self = self;
     }
 
-    public IngestResult submit(byte[] bytes, String contentType, String sourceName) {
-        return submit(bytes, contentType, sourceName, DEFAULT_TENANT);
-    }
-
     public IngestResult submit(byte[] bytes, String contentType, String sourceName, String tenantId) {
+        String tenant = TenantId.requireValid(tenantId);
         String checksum = sha256(bytes);
-        return documents.findByTenantAndChecksum(tenantId, checksum)
+        return documents.findByTenantAndChecksum(tenant, checksum)
                 .map(existing -> new IngestResult(existing.id(), existing.status(), true))
                 .orElseGet(() -> {
-                    Document created = documents.insertPending(tenantId, sourceName, contentType,
+                    Document created = documents.insertPending(tenant, sourceName, contentType,
                             bytes.length, checksum);
-                    self.processAsync(created.id(), bytes, contentType, sourceName, tenantId);
+                    self.processAsync(created.id(), bytes, contentType, sourceName, tenant);
                     return new IngestResult(created.id(), IngestionStatus.PENDING, false);
                 });
     }
 
     public IngestResult submit(Path path, String contentType, String sourceName, String tenantId)
             throws IOException {
+        String tenant = TenantId.requireValid(tenantId);
         String checksum = sha256(path);
         long byteSize = Files.size(path);
-        return documents.findByTenantAndChecksum(tenantId, checksum)
+        return documents.findByTenantAndChecksum(tenant, checksum)
                 .map(existing -> new IngestResult(existing.id(), existing.status(), true))
                 .orElseGet(() -> {
-                    Document created = documents.insertPending(tenantId, sourceName, contentType,
+                    Document created = documents.insertPending(tenant, sourceName, contentType,
                             byteSize, checksum);
                     try {
-                        self.processAsync(created.id(), path, contentType, sourceName, tenantId);
+                        self.processAsync(created.id(), path, contentType, sourceName, tenant);
                     } catch (RuntimeException e) {
-                        documents.updateStatus(created.id(), IngestionStatus.FAILED);
+                        documents.updateStatus(tenant, created.id(), IngestionStatus.FAILED);
                         throw e;
                     }
                     return new IngestResult(created.id(), IngestionStatus.PENDING, false);
@@ -96,12 +94,12 @@ public class IngestionService {
     public void processAsync(UUID documentId, byte[] bytes, String contentType,
                              String sourceName, String tenantId) {
         try {
-            documents.updateStatus(documentId, IngestionStatus.PROCESSING);
+            documents.updateStatus(tenantId, documentId, IngestionStatus.PROCESSING);
             ExtractedDocument extracted = extractor.extract(bytes, contentType, sourceName);
             processExtracted(documentId, extracted, tenantId);
         } catch (Exception e) {
             log.error("Ingestion failed for document {}", documentId, e);
-            documents.updateStatus(documentId, IngestionStatus.FAILED);
+            documents.updateStatus(tenantId, documentId, IngestionStatus.FAILED);
         }
     }
 
@@ -109,12 +107,12 @@ public class IngestionService {
     public void processAsync(UUID documentId, Path path, String contentType,
                              String sourceName, String tenantId) {
         try {
-            documents.updateStatus(documentId, IngestionStatus.PROCESSING);
+            documents.updateStatus(tenantId, documentId, IngestionStatus.PROCESSING);
             ExtractedDocument extracted = extractor.extract(path, contentType, sourceName);
             processExtracted(documentId, extracted, tenantId);
         } catch (Exception e) {
             log.error("Ingestion failed for document {}", documentId, e);
-            documents.updateStatus(documentId, IngestionStatus.FAILED);
+            documents.updateStatus(tenantId, documentId, IngestionStatus.FAILED);
         } finally {
             try {
                 Files.deleteIfExists(path);
@@ -130,12 +128,12 @@ public class IngestionService {
 
         if (chunks.isEmpty()) {
             log.warn("Document {} produced no chunks (empty or unreadable content)", documentId);
-            documents.updateStatus(documentId, IngestionStatus.COMPLETED);
+            documents.updateStatus(tenantId, documentId, IngestionStatus.COMPLETED);
             return;
         }
 
         storeChunks(documentId, tenantId, extracted.sourceName(), chunks);
-        documents.updateStatus(documentId, IngestionStatus.COMPLETED);
+        documents.updateStatus(tenantId, documentId, IngestionStatus.COMPLETED);
         cache.purge(tenantId);
         log.info("Ingested document {} ({} chunks)", documentId, chunks.size());
     }

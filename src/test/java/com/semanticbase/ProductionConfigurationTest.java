@@ -35,6 +35,12 @@ class ProductionConfigurationTest {
                 .isEqualTo("${LLM_BASE_URL}");
         assertThat(properties.getProperty("spring.ai.openai.embedding.base-url"))
                 .isEqualTo("${EMBEDDING_BASE_URL}");
+        assertThat(properties.getProperty("semanticbase.security.enabled"))
+                .isEqualTo("true");
+        assertThat(properties.getProperty("semanticbase.security.audience"))
+                .isEqualTo("${IDENTITY_AUDIENCE}");
+        assertThat(properties.getProperty("semanticbase.security.issuer-uri"))
+                .isEqualTo("${IDENTITY_ISSUER_URI}");
     }
 
     @Test

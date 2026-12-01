@@ -67,6 +67,9 @@ jobs:
         env:
           SPRING_DATASOURCE_PASSWORD: ci-only-postgres
           REDIS_PASSWORD: ci-only-redis
+          IDENTITY_ISSUER_URI: https://issuer.example
+          IDENTITY_AUDIENCE: semanticbase-ci
+          IDENTITY_JWK_SET_URI: http://127.0.0.1:9/jwks
           LLM_BASE_URL: http://127.0.0.1:9
           LLM_API_KEY: ci-only-chat
           LLM_MODEL: ci-chat-model

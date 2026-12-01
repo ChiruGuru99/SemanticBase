@@ -41,7 +41,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 @Tag("eval")
 class RagEvalTest {
 
-    private static final String TENANT = "eval";
     private static final String ABSTAIN = "i don't know";
 
     // ponytail: ~26 questions, so one question moves a rate by 4-5 points; treat smaller deltas as noise.
@@ -69,7 +68,7 @@ class RagEvalTest {
     void ragQualityMeetsThresholds() throws Exception {
         ingestCorpus();
         // Re-runs skip ingestion (duplicate checksum), so clear answers cached by a previous run.
-        http.delete().uri("/api/cache/{tenant}", TENANT).retrieve().toBodilessEntity();
+        http.delete().uri("/api/cache").retrieve().toBodilessEntity();
 
         List<Case> cases = json.readValue(new ClassPathResource("eval/questions.json").getInputStream(),
                 new TypeReference<>() {});
@@ -131,7 +130,7 @@ class RagEvalTest {
         for (Resource file : files) {
             MultiValueMap<String, Object> form = new LinkedMultiValueMap<>();
             form.add("file", file);
-            String id = http.post().uri("/api/ingest?tenantId={tenant}", TENANT)
+            String id = http.post().uri("/api/ingest")
                     .contentType(MediaType.MULTIPART_FORM_DATA)
                     .body(form)
                     .retrieve()
@@ -152,7 +151,7 @@ class RagEvalTest {
         String body = http.post().uri("/api/chat")
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.TEXT_EVENT_STREAM)
-                .body(Map.of("query", question, "tenantId", TENANT))
+                .body(Map.of("query", question))
                 .retrieve()
                 .body(String.class);
 

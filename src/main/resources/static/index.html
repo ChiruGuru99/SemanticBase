@@ -588,7 +588,6 @@
 <div id="toast" class="toast"></div>
 
 <script>
-    const TENANT = 'default';
     const IS_STATIC_PREVIEW = window.location.port === '15424';
 
     const $ = (sel) => document.querySelector(sel);
@@ -639,7 +638,7 @@
             return [];
         }
         try {
-            const res = await fetch(`/api/documents?tenantId=${TENANT}&limit=50`);
+            const res = await fetch('/api/documents?limit=50');
             if (!res.ok) throw new Error('list docs failed');
             const list = await res.json();
             const signature = list
@@ -819,7 +818,7 @@
             const res = await fetch('/api/chat', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', 'Accept': 'text/event-stream' },
-                body: JSON.stringify({ query, tenantId: TENANT })
+                body: JSON.stringify({ query })
             });
             if (!res.ok) {
                 const txt = await res.text();
@@ -922,9 +921,9 @@
             toast('Preview mode: cache is handled by the backend.', 'ok');
             return;
         }
-        if (!confirm(`Purge all cached answers for tenant "${TENANT}"?`)) return;
+        if (!confirm('Purge all cached answers for your tenant?')) return;
         try {
-            const res = await fetch(`/api/cache/${TENANT}`, { method: 'DELETE' });
+            const res = await fetch('/api/cache', { method: 'DELETE' });
             const data = await res.json();
             toast(`Purged ${data.deleted} cache keys`, 'ok');
         } catch (e) {

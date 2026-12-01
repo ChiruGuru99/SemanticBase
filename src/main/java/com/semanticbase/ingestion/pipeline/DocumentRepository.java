@@ -60,9 +60,14 @@ public class DocumentRepository {
                 IngestionStatus.PENDING, now, now);
     }
 
-    public void updateStatus(UUID documentId, IngestionStatus status) {
-        jdbc.sql("UPDATE documents SET status = :status, updated_at = :now WHERE id = :id")
+    public void updateStatus(String tenantId, UUID documentId, IngestionStatus status) {
+        jdbc.sql("""
+                        UPDATE documents
+                        SET status = :status, updated_at = :now
+                        WHERE id = :id AND tenant_id = :tenant
+                        """)
                 .param("id", documentId)
+                .param("tenant", tenantId)
                 .param("status", status.name())
                 .param("now", Timestamp.from(Instant.now()))
                 .update();
@@ -83,13 +88,15 @@ public class DocumentRepository {
                 .list();
     }
 
-    public Optional<Document> findById(UUID id) {
+    public Optional<Document> findByTenantAndId(String tenantId, UUID id) {
         try {
             Document d = jdbc.sql("""
                             SELECT id, tenant_id, source_name, content_type, byte_size,
                                    checksum_sha256, status, created_at, updated_at
-                            FROM documents WHERE id = :id
+                            FROM documents
+                            WHERE tenant_id = :tenant AND id = :id
                             """)
+                    .param("tenant", tenantId)
                     .param("id", id)
                     .query(this::mapDocument)
                     .single();

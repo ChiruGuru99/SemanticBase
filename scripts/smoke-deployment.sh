@@ -3,6 +3,9 @@ set -euo pipefail
 
 export SPRING_DATASOURCE_PASSWORD="${SPRING_DATASOURCE_PASSWORD:-smoke-only-postgres}"
 export REDIS_PASSWORD="${REDIS_PASSWORD:-smoke-only-redis}"
+export IDENTITY_ISSUER_URI="${IDENTITY_ISSUER_URI:-https://issuer.example}"
+export IDENTITY_AUDIENCE="${IDENTITY_AUDIENCE:-semanticbase-smoke}"
+export IDENTITY_JWK_SET_URI="${IDENTITY_JWK_SET_URI:-http://127.0.0.1:9/jwks}"
 export LLM_BASE_URL="${LLM_BASE_URL:-http://127.0.0.1:9}"
 export LLM_API_KEY="${LLM_API_KEY:-smoke-only-chat}"
 export LLM_MODEL="${LLM_MODEL:-smoke-chat-model}"
