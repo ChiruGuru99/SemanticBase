@@ -156,7 +156,8 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .pollInterval(Duration.ofMillis(100))
                 .untilAsserted(() -> {
                     worker.runOnce();
-                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    Document document = documents.findByTenantAndId(
+                            "retry-tenant", result.documentId()).orElseThrow();
                     assertThat(document.status()).isEqualTo(IngestionStatus.FAILED);
                     assertThat(document.attemptCount()).isEqualTo(2);
                     assertThat(document.lastError()).contains("forced extraction failure");
@@ -198,7 +199,8 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .atMost(Duration.ofSeconds(5))
                 .pollInterval(Duration.ofMillis(25))
                 .untilAsserted(() -> {
-                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    Document document = documents.findByTenantAndId(
+                            "atomic-tenant", result.documentId()).orElseThrow();
                     assertThat(document.status()).isEqualTo(IngestionStatus.PENDING);
                     assertThat(document.attemptCount()).isEqualTo(1);
                 });
@@ -209,12 +211,14 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .pollInterval(Duration.ofMillis(100))
                 .untilAsserted(() -> {
                     worker.runOnce();
-                    assertThat(documents.findById(result.documentId()).orElseThrow().status())
+                    assertThat(documents.findByTenantAndId(
+                                    "atomic-tenant", result.documentId()).orElseThrow().status())
                             .isEqualTo(IngestionStatus.COMPLETED);
                 });
 
         assertThat(chunkCount(result.documentId())).isEqualTo(150L);
-        assertThat(documents.findById(result.documentId()).orElseThrow().attemptCount()).isEqualTo(2);
+        assertThat(documents.findByTenantAndId(
+                "atomic-tenant", result.documentId()).orElseThrow().attemptCount()).isEqualTo(2);
     }
 
     @Test
@@ -234,7 +238,8 @@ class IngestionPipelineIntegrationTest extends AbstractIntegrationTest {
                 .pollInterval(Duration.ofMillis(100))
                 .untilAsserted(() -> {
                     worker.runOnce();
-                    Document document = documents.findById(result.documentId()).orElseThrow();
+                    Document document = documents.findByTenantAndId(
+                            "cache-failure-tenant", result.documentId()).orElseThrow();
                     assertThat(document.status()).isEqualTo(IngestionStatus.FAILED);
                     assertThat(document.completedAt()).isNotNull();
                     assertThat(document.lastError()).contains("forced cache invalidation failure");

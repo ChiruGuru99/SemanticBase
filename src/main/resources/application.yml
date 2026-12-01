@@ -45,14 +45,52 @@ spring:
 
   servlet:
     multipart:
-      max-file-size: 50MB
-      max-request-size: 50MB
-
-server:
-  port: ${SERVER_PORT:8080}
-  shutdown: graceful
+      max-file-size: 25MB
+      max-request-size: 26MB
 
 semanticbase:
+  protection:
+    chat:
+      max-query-chars: 8000
+      max-request-bytes: 16384
+      max-tenant-chars: 100
+      max-user-chars: 200
+    rate-limit:
+      enabled: true
+      tenant-chat-requests-per-minute: 60
+      user-chat-requests-per-minute: 20
+      tenant-ingest-requests-per-minute: 20
+      user-ingest-requests-per-minute: 5
+    upload:
+      max-bytes: 26214400
+      max-archive-expanded-bytes: 104857600
+      max-archive-entries: 10000
+      max-archive-entry-ratio: 100
+    tika:
+      max-extracted-chars: 1000000
+      timeout: 30s
+      max-depth: 4
+      max-package-entry-depth: 2
+      max-compression-ratio: 100
+    provider:
+      chat:
+        timeout: 30s
+        max-concurrent: 8
+        max-attempts: 2
+        circuit-failure-threshold: 5
+        circuit-open: 30s
+        retry-backoff: 250ms
+      embedding:
+        timeout: 20s
+        max-concurrent: 4
+        max-attempts: 2
+        circuit-failure-threshold: 5
+        circuit-open: 30s
+        retry-backoff: 200ms
+    async:
+      ingestion-core-threads: 2
+      ingestion-max-threads: 4
+      ingestion-queue-capacity: 50
   security:
     # Secure by default. Only isolated test/eval profiles should explicitly disable this.
     enabled: ${SEMANTICBASE_SECURITY_ENABLED:true}
@@ -73,6 +111,10 @@ semanticbase:
     retry-max-delay: ${INGESTION_RETRY_MAX_DELAY:5m}
     staged-bytes-retention: ${INGESTION_STAGED_BYTES_RETENTION:24h}
     cleanup-interval: ${INGESTION_CLEANUP_INTERVAL:1h}
+
+server:
+  port: ${SERVER_PORT:8080}
+  shutdown: graceful
 
 management:
   endpoints:

@@ -5,6 +5,7 @@ import com.semanticbase.ingestion.chunk.SpringAiChunker;
 import com.semanticbase.ingestion.extract.ExtractedDocument;
 import com.semanticbase.ingestion.extract.TikaExtractor;
 import com.semanticbase.ingestion.pii.PiiRedactor;
+import com.semanticbase.provider.ProviderResilience;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.document.Document;
@@ -30,6 +31,7 @@ public class IngestionProcessor {
     private final SemanticCache cache;
     private final IngestionJobRepository jobs;
     private final TransactionTemplate transactions;
+    private final ProviderResilience providers;
 
     public IngestionProcessor(TikaExtractor extractor,
                               PiiRedactor redactor,
@@ -37,7 +39,8 @@ public class IngestionProcessor {
                               VectorStore vectorStore,
                               SemanticCache cache,
                               IngestionJobRepository jobs,
-                              TransactionTemplate transactions) {
+                              TransactionTemplate transactions,
+                              ProviderResilience providers) {
         this.extractor = extractor;
         this.redactor = redactor;
         this.chunker = chunker;
@@ -45,6 +48,7 @@ public class IngestionProcessor {
         this.cache = cache;
         this.jobs = jobs;
         this.transactions = transactions;
+        this.providers = providers;
     }
 
     public int process(IngestionJobRepository.ClaimedJob claim) {
@@ -82,7 +86,10 @@ public class IngestionProcessor {
                         "source_name", claim.sourceName()
                 )));
             }
-            vectorStore.add(batch);
+            providers.embeddingWrite("embedding.ingest", () -> {
+                vectorStore.add(batch);
+                return null;
+            });
         }
     }
 }

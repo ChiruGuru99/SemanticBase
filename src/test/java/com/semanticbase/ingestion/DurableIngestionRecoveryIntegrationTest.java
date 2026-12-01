@@ -84,7 +84,8 @@ class DurableIngestionRecoveryIntegrationTest extends AbstractIntegrationTest {
 
         worker.recoverOnStartup();
 
-        Document recovered = documents.findById(result.documentId()).orElseThrow();
+        Document recovered = documents.findByTenantAndId(
+                "restart-tenant", result.documentId()).orElseThrow();
         assertThat(recovered.status()).isEqualTo(IngestionStatus.PENDING);
         String jobState = jdbc.sql("""
                         SELECT state FROM ingestion_jobs WHERE document_id = :id
@@ -101,7 +102,8 @@ class DurableIngestionRecoveryIntegrationTest extends AbstractIntegrationTest {
         assertThat(reclaimed.bytes()).isEqualTo(bytes);
         processor.process(reclaimed);
 
-        assertThat(documents.findById(result.documentId()).orElseThrow().status())
+        assertThat(documents.findByTenantAndId(
+                        "restart-tenant", result.documentId()).orElseThrow().status())
                 .isEqualTo(IngestionStatus.COMPLETED);
     }
 
@@ -164,7 +166,8 @@ class DurableIngestionRecoveryIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(finalRecovery.recovered()).isZero();
         assertThat(finalRecovery.failed()).isEqualTo(1);
-        Document terminal = documents.findById(result.documentId()).orElseThrow();
+        Document terminal = documents.findByTenantAndId(
+                "crash-tenant", result.documentId()).orElseThrow();
         assertThat(terminal.status()).isEqualTo(IngestionStatus.FAILED);
         assertThat(terminal.attemptCount()).isEqualTo(2);
         assertThat(terminal.lastError()).contains("maximum of 2 attempts");

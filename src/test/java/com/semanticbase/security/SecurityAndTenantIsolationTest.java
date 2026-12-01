@@ -4,15 +4,20 @@ import com.semanticbase.cache.CachedAnswer;
 import com.semanticbase.cache.SemanticCache;
 import com.semanticbase.cache.api.CacheController;
 import com.semanticbase.ingestion.api.IngestController;
+import com.semanticbase.ingestion.api.UploadPolicy;
 import com.semanticbase.ingestion.domain.IngestionStatus;
 import com.semanticbase.ingestion.pipeline.DocumentRepository;
 import com.semanticbase.ingestion.pipeline.IngestionService;
 import com.semanticbase.retrieval.RetrievalService;
 import com.semanticbase.retrieval.api.ChatController;
 import com.semanticbase.retrieval.prompt.RagPromptBuilder;
+import com.semanticbase.protection.InputValidator;
+import com.semanticbase.protection.RateLimiter;
+import com.semanticbase.provider.ProviderResilience;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -34,6 +39,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
@@ -84,6 +90,24 @@ class SecurityAndTenantIsolationTest {
     private RagPromptBuilder promptBuilder;
     @MockitoBean
     private ChatClient.Builder chatClientBuilder;
+    @MockitoBean
+    private UploadPolicy uploadPolicy;
+    @MockitoBean
+    private RateLimiter rateLimiter;
+    @MockitoBean
+    private InputValidator inputValidator;
+    @MockitoBean
+    private ProviderResilience providerResilience;
+
+    @BeforeEach
+    void configureProtectionMocks() throws Exception {
+        when(inputValidator.user(anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(inputValidator.query(anyString()))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(uploadPolicy.validate(any(), any(Path.class))).thenReturn("text/plain");
+    }
+
     @Test
     void rejectsUnauthenticatedApiRequests() throws Exception {
         mvc.perform(get("/api/documents")).andExpect(status().isUnauthorized());
@@ -135,7 +159,8 @@ class SecurityAndTenantIsolationTest {
 
     @Test
     void chatIgnoresTenantInJsonAndUsesAuthenticatedTenant() throws Exception {
-        when(cache.lookup("tenant-a", "question")).thenReturn(Optional.of(
+        when(cache.generation("tenant-a")).thenReturn(0L);
+        when(cache.lookup("tenant-a", 0L, "question")).thenReturn(Optional.of(
                 new CachedAnswer("answer", List.of(), CachedAnswer.Tier.EXACT)));
 
         var result = mvc.perform(post("/api/chat")
@@ -148,7 +173,7 @@ class SecurityAndTenantIsolationTest {
                 .andReturn();
         mvc.perform(asyncDispatch(result)).andExpect(status().isOk());
 
-        verify(cache).lookup("tenant-a", "question");
+        verify(cache).lookup("tenant-a", 0L, "question");
     }
 
     @Test

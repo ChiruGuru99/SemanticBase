@@ -35,4 +35,23 @@ public class TenantResolver {
             throw new AccessDeniedException("JWT tenant claim is invalid", e);
         }
     }
+
+    public String currentUser() {
+        if (!properties.enabled()) {
+            return "development";
+        }
+
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication == null || !(authentication.getPrincipal() instanceof Jwt jwt)) {
+            throw new AccessDeniedException("Authenticated JWT required");
+        }
+        String subject = jwt.getSubject();
+        if (subject == null || subject.isBlank()) {
+            return "tenant:" + currentTenant();
+        }
+        if (subject.length() > 200) {
+            throw new AccessDeniedException("JWT subject is invalid");
+        }
+        return subject;
+    }
 }
