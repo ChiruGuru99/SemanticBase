@@ -10,8 +10,11 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v6
         with:
@@ -30,3 +33,59 @@ jobs:
           name: surefire-reports
           path: target/surefire-reports/
           if-no-files-found: ignore
+
+  dependency-security:
+    name: Dependency and source security
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Scan dependencies and configuration
+        uses: aquasecurity/trivy-action@v0.34.1
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig,secret
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+  production-deployment:
+    name: Container security and production smoke
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build production image
+        env:
+          SPRING_DATASOURCE_PASSWORD: ci-only-postgres
+          REDIS_PASSWORD: ci-only-redis
+          LLM_BASE_URL: http://127.0.0.1:9
+          LLM_API_KEY: ci-only-chat
+          LLM_MODEL: ci-chat-model
+          EMBEDDING_BASE_URL: http://127.0.0.1:9
+          EMBEDDING_API_KEY: ci-only-embedding
+          EMBEDDING_MODEL: ci-embedding-model
+        run: docker compose build semanticbase
+
+      - name: Scan production image
+        uses: aquasecurity/trivy-action@v0.34.1
+        with:
+          scan-type: image
+          image-ref: semanticbase:production
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+
+      - name: Validate production deployment
+        env:
+          SKIP_BUILD: '1'
+        run: bash scripts/smoke-deployment.sh

@@ -1,7 +1,9 @@
 name: RAG eval
 
-# Manual only: it spends model-provider quota and LLM scores vary a little run to run.
+# Trusted events only: never run provider secrets for pull requests.
 on:
+  schedule:
+    - cron: '15 3 * * 1'
   workflow_dispatch:
     inputs:
       delay-ms:
@@ -10,6 +12,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: rag-eval
+  cancel-in-progress: false
 
 jobs:
   eval:
@@ -47,6 +53,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-java@v6
         with:
@@ -55,13 +63,15 @@ jobs:
           cache: maven
 
       - name: Check secrets
+        shell: bash
         run: |
-          if [ -z "$LLM_API_KEY" ]; then
+          if [[ -z "$LLM_API_KEY" ]]; then
             echo "::error::Add the LLM_API_KEY repository secret (Settings > Secrets and variables > Actions)."
             exit 1
           fi
 
       - name: Pull the embedding model when the template uses Ollama
+        shell: bash
         run: |
           cfg=deploy/config-server/semanticbase.yml
           url=$(yq '.spring.ai.openai.embedding["base-url"]' "$cfg")
@@ -78,6 +88,7 @@ jobs:
         run: ./mvnw -B -DskipTests package
 
       - name: Start SemanticBase
+        shell: bash
         run: |
           nohup java -jar target/semanticbase-*.jar > app.log 2>&1 &
           base=$(grep '^eval.base-url=' src/test/resources/eval/eval.properties | cut -d= -f2-)
@@ -86,7 +97,7 @@ jobs:
 
       - name: Run eval
         env:
-          DELAY_MS: ${{ inputs.delay-ms }}
+          DELAY_MS: ${{ inputs.delay-ms || '15000' }}
         run: ./mvnw -B test -Peval "-Deval.delay-ms=$DELAY_MS"
 
       - if: always()

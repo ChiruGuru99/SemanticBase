@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.production.example
+target/
+backups/
+*.log
+*.dump
+.idea/
+.vscode/
+*.iml

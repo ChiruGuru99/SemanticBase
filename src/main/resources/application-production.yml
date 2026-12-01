@@ -1,0 +1,88 @@
+spring:
+  config:
+    activate:
+      on-profile: production
+  cloud:
+    config:
+      enabled: false
+      fail-fast: false
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://postgres:5432/semanticbase}
+    username: ${SPRING_DATASOURCE_USERNAME:semanticbase}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_MAX_POOL_SIZE:20}
+      minimum-idle: ${DB_MIN_IDLE:2}
+      connection-timeout: ${DB_CONNECTION_TIMEOUT:5s}
+      validation-timeout: ${DB_VALIDATION_TIMEOUT:2s}
+      idle-timeout: ${DB_IDLE_TIMEOUT:10m}
+      max-lifetime: ${DB_MAX_LIFETIME:30m}
+  data:
+    redis:
+      host: ${REDIS_HOST:redis}
+      port: ${REDIS_PORT:6379}
+      username: ${REDIS_USERNAME:default}
+      password: ${REDIS_PASSWORD:}
+      timeout: ${REDIS_TIMEOUT:2s}
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:2s}
+      ssl:
+        enabled: ${REDIS_SSL_ENABLED:false}
+  lifecycle:
+    timeout-per-shutdown-phase: ${SHUTDOWN_TIMEOUT:30s}
+  mvc:
+    async:
+      request-timeout: ${HTTP_ASYNC_TIMEOUT:120s}
+  flyway:
+    validate-on-migrate: true
+    connect-retries: ${FLYWAY_CONNECT_RETRIES:30}
+    connect-retries-interval: ${FLYWAY_CONNECT_RETRY_INTERVAL:2s}
+  ai:
+    openai:
+      base-url: ${LLM_BASE_URL}
+      api-key: ${LLM_API_KEY}
+      chat:
+        options:
+          model: ${LLM_MODEL}
+          temperature: ${LLM_TEMPERATURE:0.2}
+      embedding:
+        base-url: ${EMBEDDING_BASE_URL}
+        api-key: ${EMBEDDING_API_KEY}
+        options:
+          model: ${EMBEDDING_MODEL}
+
+server:
+  tomcat:
+    connection-timeout: ${HTTP_CONNECTION_TIMEOUT:10s}
+    keep-alive-timeout: ${HTTP_KEEP_ALIVE_TIMEOUT:15s}
+    max-connections: ${TOMCAT_MAX_CONNECTIONS:8192}
+    accept-count: ${TOMCAT_ACCEPT_COUNT:100}
+    threads:
+      max: ${TOMCAT_MAX_THREADS:200}
+      min-spare: ${TOMCAT_MIN_SPARE_THREADS:10}
+
+management:
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+      show-components: never
+
+semanticbase:
+  cache:
+    enabled: ${CACHE_ENABLED:true}
+    ttl: ${CACHE_TTL:24h}
+    semantic:
+      threshold: ${CACHE_SEMANTIC_THRESHOLD:0.92}
+      max-entries-per-tenant: ${CACHE_MAX_ENTRIES_PER_TENANT:200}
+
+logging:
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.semanticbase: ${LOG_LEVEL_APP:INFO}

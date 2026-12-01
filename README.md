@@ -39,14 +39,20 @@ Out of scope for v1: MCP tool integration, cross-encoder reranker (kept as a no-
 - Spring Cloud Config Server running on `http://localhost:8888` (or set `CONFIG_SERVER_URL`)
 - An API key for a chat provider (see [Chat providers](#chat-providers)); the config template uses Groq's free tier
 
+For a production-equivalent local deployment, Docker/Compose can supply Postgres, Redis, and the app without a
+config server. See [Production deployment and operations](docs/production-operations.md).
+
 ## Configuration model
 
-Application configuration is split between two locations:
+Local development configuration is split between two locations:
 
 - **`src/main/resources/application.yml`** — architectural config that's coupled to code or schema (vector dimension, model gates, Flyway, server port). Lives in this repo, rarely changes.
 - **Spring Cloud Config Server** — environment-specific values and secrets (datasource, Redis, chat and embedding provider URL/key/model, cache thresholds). Templates in [deploy/config-server/](deploy/config-server/) — copy these into the git repo backing your config server.
 
-Startup is **fail-fast**: if the config server is unreachable on launch, the app refuses to start. This avoids running with a half-configured context.
+The `production` profile is a separate self-contained environment contract in
+[`application-production.yml`](src/main/resources/application-production.yml); it disables the config client.
+Local/config-server startup is **fail-fast**: if the config server is unreachable on launch, the app refuses to
+start. This avoids running a development profile with a half-configured context.
 
 ### Bootstrap sequence
 
@@ -81,6 +87,24 @@ Startup is **fail-fast**: if the config server is unreachable on launch, the app
 6. Open the UI: http://localhost:8080
 7. Health check: http://localhost:8080/actuator/health
 
+## Production container quickstart
+
+The `production` Spring profile is self-contained and environment-driven. It disables the config client, keeps
+management on a separate internal port, and is paired with a non-root, read-only Compose deployment:
+
+```bash
+cp .env.production.example .env
+# Replace every placeholder credential and provider key in .env.
+docker compose config --quiet
+docker compose up --build --detach --wait
+bash scripts/smoke-deployment.sh
+```
+
+Only the application port is published on loopback. Put an authenticated/TLS-terminating ingress in front of it; do
+not expose the app or actuator directly to the internet. The complete environment contract, release gates, backup,
+restore, retention, migration, and rollback procedures are in
+[docs/production-operations.md](docs/production-operations.md).
+
 ## Environment variables
 
 | Env var | Default | Notes |
@@ -91,6 +115,14 @@ Startup is **fail-fast**: if the config server is unreachable on launch, the app
 | `LLM_API_KEY` | *(required)* | Chat provider API key; resolved by config server template |
 | `EMBEDDING_API_KEY` | *(required)* | Embedding provider API key (any non-empty value for Ollama); resolved by config server template |
 | `SERVER_PORT` | `8080` | |
+| `SPRING_DATASOURCE_URL` | `jdbc:postgresql://postgres:5432/semanticbase` in production | Production database JDBC URL |
+| `REDIS_HOST` / `REDIS_PASSWORD` | `redis` / *(required in production)* | Production Redis connection |
+| `LLM_BASE_URL` / `LLM_MODEL` | *(required in production)* | Production chat endpoint and model |
+| `EMBEDDING_BASE_URL` / `EMBEDDING_MODEL` | *(required in production)* | Production embedding endpoint and 768-dim model |
+
+All production overrides and capacity settings are declared in
+[`application-production.yml`](src/main/resources/application-production.yml); required secrets deliberately
+have no defaults. [`.env.production.example`](.env.production.example) is a template, not a secret store.
 
 ## Chat providers
 
@@ -146,12 +178,14 @@ The default `mvnw test` excludes evals; it runs the unit tests plus Testcontaine
 
 ## CI
 
-- **[ci.yml](.github/workflows/ci.yml)** runs on every push and pull request: build, unit tests, and the Testcontainers
-  integration tests (GitHub runners have Docker, so nothing is skipped there).
-- **[eval.yml](.github/workflows/eval.yml)** is manual: Actions → *RAG eval* → *Run workflow*. It starts Postgres
+- **[ci.yml](.github/workflows/ci.yml)** runs on pushes and pull requests: build/tests, Trivy dependency/config/source
+  scanning, a hardened final-image scan, and a production Compose smoke that verifies non-root execution, readiness,
+  liveness, and actuator isolation. These jobs use no repository secrets, so they remain safe for fork PRs.
+- **[eval.yml](.github/workflows/eval.yml)** is weekly and manual: Actions → *RAG eval* → *Run workflow*. It starts Postgres
   (pgvector), Redis and Ollama as service containers, loads [semanticbase.yml](deploy/config-server/semanticbase.yml)
   directly instead of a config server, starts the app and runs `-Peval`. Scores appear in the job log; the app log and
-  reports are attached as the `eval-results` artifact.
+  reports are attached as the `eval-results` artifact. It has no `pull_request` trigger, so untrusted PRs never
+  receive provider secrets.
   - Needs the `LLM_API_KEY` repository secret, plus `EMBEDDING_API_KEY` when the template uses a hosted embedding provider.
   - The `delay-ms` input paces questions for free-tier rate limits (default 15 s, ~7 minutes per run).
 
